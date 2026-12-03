@@ -98,6 +98,17 @@ function versionOf (pack, key) {
   return v == null ? null : String(v)
 }
 
+/**
+ * Both copies of a version variable: redpanda_version sits at the top level
+ * and again under vars, and a PR can change either.
+ */
+function versionsOf (pack, key) {
+  if (!pack) return [null, null]
+  const top = pack[key] == null ? null : String(pack[key])
+  const vars = pack.vars && pack.vars[key] != null ? String(pack.vars[key]) : null
+  return [top, vars]
+}
+
 /** {major, minor, pre} for "26.3.1", "v26.3.1-rc2" or "1.6.0"; null otherwise. */
 function parseVersion (v) {
   const m = /^v?(\d+)\.(\d+)(?:\.\d+)?(-.+)?$/.exec(String(v || '').trim())
@@ -204,12 +215,18 @@ function comparePack (path, baseText, headText) {
   }
 
   for (const [key, product] of Object.entries(VERSION_KEYS)) {
-    const before = versionOf(base, key)
-    const after = versionOf(head, key)
-    if (before === after || !isNotableVersionChange(before, after)) continue
+    const b = versionsOf(base, key)
+    const a = versionsOf(head, key)
+    const i = [0, 1].find((n) => b[n] !== a[n] && isNotableVersionChange(b[n], a[n]))
+    if (i === undefined) continue
+    const before = b[i]
+    const after = a[i]
+    // Keyed on the release line, not the new version: a later push that
+    // moves rc1 to rc2 is the same change, and the dispatch-once record
+    // matches on name and change kind.
     findings.push({
       surface: 'cloud-version',
-      name: `${key} ${after}`,
+      name: `${key} ${line}`,
       change_kind: 'cloud-version-changed',
       affected_pages: [WHATS_NEW_PAGE],
       summary: `The ${line} install pack (\`${path}\`) moves ${product} from ${before} to ${after}. Cloud clusters on this release line get it once the pack is promoted. The Cloud what's new page, and any page that states the ${product} version Cloud runs, may need it.`

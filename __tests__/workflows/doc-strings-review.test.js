@@ -1011,6 +1011,57 @@ describe('doc-strings-review workflow: doc-impact dispatch (executed)', () => {
   })
 })
 
+describe('doc-strings-review workflow: install-pack detection (executed)', () => {
+  // cloudv2 install packs: the detector runs in the same step as the gating
+  // check and shares its report. The npx stub answers each subcommand with
+  // its own canned report.
+  const step = stepNamed('Detect enterprise gating and install-pack changes')
+  const finding = (name, kind) => ({ surface: kind.startsWith('enterprise') ? 'enterprise-feature' : 'cloud-property', name, change_kind: kind, affected_pages: ['https://docs.redpanda.com/x/'], summary: `summary of ${name}` })
+  const report = (findings, title, body) => JSON.stringify({ findings, proposed_ticket: { title, body } })
+  const NPX = `while [ $# -gt 0 ]; do case "$1" in --yes|--package=*) shift ;; doc-tools) shift; break ;; *) break ;; esac; done
+printf '%s\\n' "$1" >> "$HOME/npx-calls"
+case "$1" in detect-enterprise-gating) printf '%s' "$GATING_JSON" ;; detect-install-pack-changes) printf '%s' "$PACK_JSON" ;; esac`
+  const base = { BASE: 'abc123', PKG: RESOLVED_PKG, IMPACT_PATHS: 'apps/**', BASE_REF: 'main', DEFAULT_BRANCH: 'main', AUTHOR: 'dev', AUTHOR_TYPE: 'User', TITLE: 'install-pack: allowlist a property', GATING_JSON: '{"findings":[]}' }
+  const detect = (extra) => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-temp-'))
+    const r = execRun(step, { env: { ...base, RUNNER_TEMP: tmp, ...extra }, stubs: { npx: NPX }, files: { 'install-pack/26.3.yml': 'redpanda_version: 26.3.1\n' } })
+    r.report = () => JSON.parse(fs.readFileSync(path.join(tmp, 'enterprise-impact.json'), 'utf8'))
+    r.calls = () => (fs.existsSync(path.join(r.dir, 'npx-calls')) ? fs.readFileSync(path.join(r.dir, 'npx-calls'), 'utf8') : '')
+    return r
+  }
+
+  test('pack findings alone open the dispatch path', () => {
+    const r = detect({ PACK_JSON: report([finding('log_compression_type', 'cloud-property-customer-managed-added')], 'T', 'B') })
+    expect(r.status).toBe(0)
+    expect(r.outputs.found).toBe('1')
+    expect(r.report().proposed_ticket.title).toBe('T')
+  })
+
+  test.each([
+    ['impact_paths unset', { IMPACT_PATHS: '' }],
+    ['a backport', { BASE_REF: 'v26.3.x' }],
+    ['a bot PR', { AUTHOR: 'vbotbuildovich' }],
+    ['a release promotion', { TITLE: 'Release 4190 preprod -> production' }]
+  ])('%s never runs the pack check', (_label, extra) => {
+    const r = detect({ PACK_JSON: report([finding('p', 'cloud-property-customer-managed-added')], 'T', 'B'), ...extra })
+    expect(r.outputs.found).toBe('0')
+    expect(r.calls()).not.toMatch(/detect-install-pack-changes/)
+  })
+
+  test('merged with gating findings, the body names only the pack findings that fit in ten', () => {
+    const gating = Array.from({ length: 4 }, (_, i) => finding(`g${i}`, 'enterprise-feature-added'))
+    const packs = Array.from({ length: 9 }, (_, i) => finding(`p${i}`, 'cloud-property-customer-managed-added'))
+    const r = detect({ GATING_JSON: report(gating, 'Gating title', 'Gating body'), PACK_JSON: report(packs, 'Pack title', 'Pack body') })
+    expect(r.outputs.found).toBe('10')
+    const out = r.report()
+    expect(out.findings.map((f) => f.name)).toEqual(['g0', 'g1', 'g2', 'g3', 'p0', 'p1', 'p2', 'p3', 'p4', 'p5'])
+    expect(out.proposed_ticket.title).toBe('Gating title')
+    expect(out.proposed_ticket.body).toMatch(/^Gating body\n\nInstall-pack changes:\n- p0 /)
+    expect(out.proposed_ticket.body).toMatch(/- p5 \(cloud-property-customer-managed-added\)/)
+    expect(out.proposed_ticket.body).not.toMatch(/p6/)
+  })
+})
+
 describe('doc-strings-review workflow: enterprise gating detection (executed)', () => {
   // streaming-enterprise PR 579 added a license_required_feature value and
   // changed license enforcement without touching a doc string, so the lint
@@ -1238,6 +1289,12 @@ describe('doc-strings-review workflow: watched paths (executed)', () => {
     const changes = { 'apps/aigw/provider.go': 'package aigw\n// same\n' }
     const first = collect(changes)
     expect(collect(changes, { reviewed: first.outputs.hash }).outputs.watched).toBe('0')
+  })
+
+  test('impact_paths with only excludes watches nothing', () => {
+    const r = collect({ 'apps/aigw/provider.go': 'package aigw\n// x\n' }, { env: { IMPACT_PATHS: '!apps/aigw/docs/**\n# comment\n' } })
+    expect(r.outputs.watched).toBe('0')
+    expect(r.exists('watched-changes.md')).toBe(false)
   })
 
   test('install-pack notes alone open the review, and the title is never run as shell', () => {

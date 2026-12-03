@@ -142,8 +142,10 @@ on:
         default: ""
       impact_dry_run:
         description: >-
-          Write doc-impact findings to the job summary and dispatch nothing.
-          For trying impact_paths on a repo before its findings file tickets.
+          Write doc-impact findings to the job summary instead of dispatching
+          them, so no ticket is filed. Doc-string suggestions still post on
+          the PR as usual. For trying impact_paths on a repo before its
+          findings file tickets.
         type: boolean
         default: false
       dispatch_repo:
@@ -652,6 +654,12 @@ jobs:
           BASE: ${{ steps.diffbase.outputs.base }}
           PKG: ${{ steps.pkg.outputs.pkg }}
           STATE_DIR: ${{ runner.temp }}/doc-strings-review-state
+          IMPACT_PATHS: ${{ inputs.impact_paths }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          TITLE: ${{ github.event.pull_request.title }}
         run: |
           set -uo pipefail
           report="$RUNNER_TEMP/enterprise-impact.json"
@@ -679,8 +687,18 @@ jobs:
           # that report, so the dispatch-once record and the schema check
           # below cover both. Feature flag and config profile changes go to
           # install-pack-notes.txt for the model, which can tell an
-          # infrastructure flag from a feature reaching Cloud.
-          if [ -d install-pack ]; then
+          # infrastructure flag from a feature reaching Cloud. Opt-in with
+          # impact_paths, and under the watched-paths rules: PRs into the
+          # default branch only, never a bot's PR or a release promotion.
+          pack_skip=""
+          if [ -z "${IMPACT_PATHS:-}" ]; then pack_skip="impact_paths is not set"
+          elif [ -z "${BASE_REF:-}" ] || [ "$BASE_REF" != "${DEFAULT_BRANCH:-}" ]; then pack_skip="the base is not the default branch"
+          elif [ "${AUTHOR_TYPE:-}" = "Bot" ] || [[ "${AUTHOR:-}" =~ (\[bot\]$|^vbotbuildovich$|^renovate|^dependabot) ]]; then pack_skip="the PR is by $AUTHOR"
+          elif [[ "${TITLE:-}" =~ ^[Rr]elease[[:space:]].*(->|→) ]]; then pack_skip="the PR is a release promotion"
+          fi
+          if [ -d install-pack ] && [ -n "$pack_skip" ]; then
+            echo "Install packs not checked: $pack_skip."
+          elif [ -d install-pack ]; then
             packs="$RUNNER_TEMP/install-pack-impact.json"
             rm -f "$packs" "$RUNNER_TEMP/install-pack-notes.txt"
             status=0
@@ -699,9 +717,14 @@ jobs:
             if [ "$pack_found" -gt 0 ]; then
               if [ -s "$report" ]; then
                 # Gating findings first, ten in all, as the dispatch caps them.
-                jq -s '{findings: ((.[0].findings + .[1].findings) | .[0:10]),
-                        proposed_ticket: {title: .[0].proposed_ticket.title,
-                          body: (.[0].proposed_ticket.body + "\n\n" + .[1].proposed_ticket.body)}}' \
+                # The pack section of the body lists only the pack findings
+                # that fit, so the ticket never names one the payload drops
+                # (which the dispatch-once record would then send again).
+                jq -s '(.[1].findings[0:(10 - (.[0].findings | length) | if . < 0 then 0 else . end)]) as $kept
+                  | {findings: (.[0].findings + $kept),
+                     proposed_ticket: {title: .[0].proposed_ticket.title,
+                       body: (.[0].proposed_ticket.body
+                         + (if ($kept | length) > 0 then "\n\nInstall-pack changes:\n" + ($kept | map("- \(.name) (\(.change_kind)): \(.summary)") | join("\n")) else "" end))}}' \
                   "$report" "$packs" > "$report.merged" && mv "$report.merged" "$report" \
                   || echo "::warning::could not merge the install-pack report; only gating findings go out."
               else
@@ -815,6 +838,10 @@ jobs:
             glob="${glob#"${glob%%[![:space:]]*}"}"; glob="${glob%"${glob##*[![:space:]]}"}"
             case "$glob" in ''|'#'*) ;; '!'*) spec+=(":(exclude,glob)${glob#!}") ;; *) spec+=(":(glob)$glob") ;; esac
           done <<< "${IMPACT_PATHS:-}"
+          # Excludes alone would watch everything else in the repository.
+          includes=0
+          for p in ${spec[@]+"${spec[@]}"}; do case "$p" in ':(glob)'*) includes=$((includes + 1)) ;; esac; done
+          if [ "$includes" -eq 0 ]; then echo "::warning::impact_paths has no include glob; no paths watched."; finish; fi
           # Tests, generated code and build configuration never change a page.
           spec+=(':(exclude,glob)**/*_test.go' ':(exclude,glob)**/testdata/**' ':(exclude,glob)**/*.test.ts'
             ':(exclude,glob)**/*.test.tsx' ':(exclude,glob)**/*.spec.ts' ':(exclude,glob)**/*.spec.tsx'

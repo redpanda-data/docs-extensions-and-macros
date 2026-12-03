@@ -12,6 +12,7 @@ const PATH = 'install-pack/26.3.yml'
 // A pack in the shape of cloudv2's install-pack/26.3.yml, cut down.
 function pack ({
   redpanda = '26.3.1',
+  varsRedpanda = redpanda,
   oxla = '"1.6.0"',
   connect = '4.120.0',
   consoleTag = 'master-4a5a5bf',
@@ -25,7 +26,7 @@ function pack ({
   return [
     `redpanda_version: ${redpanda}`,
     'vars:',
-    `  redpanda_version: ${redpanda}`,
+    `  redpanda_version: ${varsRedpanda}`,
     `  console_image_tag: ${consoleTag}`,
     `  redpanda_connect_version: ${connect}`,
     `  redpanda_oxla_version: ${oxla}`,
@@ -96,11 +97,21 @@ describe('install-pack changes', () => {
     expect(isNotableVersionChange('1.5.2', '1.6.0')).toBe(true)
     expect(isNotableVersionChange('master-abc', '26.3.1')).toBe(false)
     const ga = comparePack(PATH, pack({ redpanda: '26.3.1-rc5' }), pack())
-    expect(kinds(ga)).toEqual(['cloud-version-changed redpanda_version 26.3.1'])
+    expect(kinds(ga)).toEqual(['cloud-version-changed redpanda_version 26.3'])
     const sql = comparePack(PATH, pack({ oxla: '"1.5.2"' }), pack())
-    expect(kinds(sql)).toEqual(['cloud-version-changed redpanda_oxla_version 1.6.0'])
+    expect(kinds(sql)).toEqual(['cloud-version-changed redpanda_oxla_version 26.3'])
     expect(sql.findings[0].summary).toMatch(/Redpanda SQL from 1\.5\.2 to 1\.6\.0/)
     expect(comparePack(PATH, pack(), pack({ redpanda: '26.3.2' })).findings).toEqual([])
+  })
+
+  test('a version changed only under vars is reported, keyed on the release line', () => {
+    const r = comparePack(PATH, pack({ varsRedpanda: '26.3.1-rc5' }), pack())
+    expect(kinds(r)).toEqual(['cloud-version-changed redpanda_version 26.3'])
+    expect(r.findings[0].summary).toMatch(/from 26\.3\.1-rc5 to 26\.3\.1/)
+    // rc1 and rc2 of the same move share a key, so a later push is not sent again.
+    const rc1 = comparePack(PATH, pack({ redpanda: '26.2.9' }), pack({ redpanda: '26.3.1-rc1' }))
+    const rc2 = comparePack(PATH, pack({ redpanda: '26.2.9' }), pack({ redpanda: '26.3.1-rc2' }))
+    expect(rc1.findings[0].name).toBe(rc2.findings[0].name)
   })
 
   test('console tag, upgrades_from, Connect and test-profile changes are silent', () => {
