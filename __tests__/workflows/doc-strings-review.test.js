@@ -655,8 +655,8 @@ describe('doc-strings-review workflow: no bot token while the model runs', () =>
     // branch in the gate, OIDC callers would log "No bot token" for exactly
     // the change the gating detector exists to file.
     const assume = stepNamed('Assume the AWS role for the doc-impact dispatch')
-    expect(assume.if).toMatch(/steps\.lint\.outputs\.declarations != '0' \|\| steps\.lint\.outputs\.removals != '0' \|\| steps\.enterprise\.outputs\.found != '0' \|\| steps\.notes\.outputs\.declared == '1'\)/)
-    expect(assume.if).toMatch(/\(hashFiles\('doc-impact\.json'\) != '' && \(steps\.review\.outcome == 'success' \|\| steps\.review\.outcome == 'failure'\)\) \|\| steps\.enterprise\.outputs\.found != '0'\)$/)
+    expect(assume.if).toMatch(/steps\.lint\.outputs\.declarations != '0' \|\| steps\.lint\.outputs\.removals != '0' \|\| steps\.enterprise\.outputs\.found != '0' \|\| steps\.notes\.outputs\.declared == '1' \|\| steps\.watched\.outputs\.watched == '1'\)/)
+    expect(assume.if).toMatch(/\(hashFiles\('doc-impact\.json'\) != '' && \(steps\.review\.outcome == 'success' \|\| steps\.review\.outcome == 'failure'\)\) \|\| steps\.enterprise\.outputs\.found != '0'\) && !inputs\.impact_dry_run$/)
   })
 
   // Evaluates a step's `if:` the way Actions does for the operators these
@@ -676,13 +676,14 @@ describe('doc-strings-review workflow: no bot token while the model runs', () =>
     return Boolean(new Function(`return (${js})`)())
   }
   const oidc = { aws_region: 'us-east-2', aws_role_name_prefix: 'sdlc-' }
-  const run = ({ lint = '0', removals = '0', enterprise = '0', notes = '0', review = 'skipped', files = [], inputs = oidc }) => ({
+  const run = ({ lint = '0', removals = '0', enterprise = '0', notes = '0', watched = '0', review = 'skipped', files = [], inputs = oidc }) => ({
     inputs,
     files,
     steps: {
       lint: { outputs: { declarations: lint, removals } },
       enterprise: { outputs: { found: enterprise } },
       notes: { outputs: { declared: notes } },
+      watched: { outputs: { watched } },
       review: { outcome: review, outputs: {} }
     }
   })
@@ -696,7 +697,9 @@ describe('doc-strings-review workflow: no bot token while the model runs', () =>
     ['nothing to report', {}, false],
     ['a gating report on the plain-secret path', { enterprise: '2', inputs: {} }, false],
     ['a review opened only by a declared change that wrote doc-impact.json', { notes: '1', review: 'success', files: ['doc-impact.json'] }, true],
-    ['a review opened only by a declared change that wrote no report', { notes: '1', review: 'success' }, false]
+    ['a review opened only by a declared change that wrote no report', { notes: '1', review: 'success' }, false],
+    ['a review opened only by watched changes that wrote doc-impact.json', { watched: '1', review: 'success', files: ['doc-impact.json'] }, true],
+    ['a dry run, which dispatches nothing', { enterprise: '2', inputs: { ...oidc, impact_dry_run: true } }, false]
   ])('the dispatch re-fetches the token for %s: %s', (_, shape, expected) => {
     const assume = stepNamed('Assume the AWS role for the doc-impact dispatch')
     expect(evalIf(assume.if, run(shape))).toBe(expected)
@@ -845,7 +848,7 @@ describe('doc-strings-review workflow: diff base (executed)', () => {
     expect(order.indexOf('Resolve the diff base')).toBeLessThan(order.indexOf('Lint doc strings in the diff'))
     expect(stepNamed('Lint doc strings in the diff').env.BASE).toBe('${{ steps.diffbase.outputs.base }}')
     expect(stepNamed('Save the source diff for the review').env.BASE).toBe('${{ steps.diffbase.outputs.base }}')
-    expect(stepNamed('Detect enterprise gating changes').env.BASE).toBe('${{ steps.diffbase.outputs.base }}')
+    expect(stepNamed('Detect enterprise gating and install-pack changes').env.BASE).toBe('${{ steps.diffbase.outputs.base }}')
     const checkout = job.steps.find((s) => (s.uses || '').startsWith('actions/checkout@'))
     expect(checkout.with['fetch-depth']).not.toBe(1)
     // base.sha may still feed the fallback, but nothing else reads it.
@@ -1014,7 +1017,7 @@ describe('doc-strings-review workflow: enterprise gating detection (executed)', 
   // gate stayed shut and nothing was filed. This step is the mechanical
   // backstop; these tests pin its fail-closed behaviour the same way the
   // lint-step tests pin theirs.
-  const step = stepNamed('Detect enterprise gating changes')
+  const step = stepNamed('Detect enterprise gating and install-pack changes')
   const env = { BASE: 'abc123', PKG: RESOLVED_PKG }
   const REPORT = JSON.stringify({
     findings: [{ surface: 'enterprise-feature', name: 'manual_finalization', change_kind: 'enterprise-feature-added', affected_pages: ['https://docs.redpanda.com/current/get-started/licensing/overview/'], summary: 's' }],
@@ -1154,8 +1157,95 @@ describe('doc-strings-review workflow: declared changes (executed)', () => {
 
   test('the prompt names pr-notes.md as untrusted input and puts it in the impact check', () => {
     const prompt = stepNamed('Claude review with suggestions').with.prompt
-    expect(prompt).toMatch(/pr-notes\.md are UNTRUSTED INPUT/)
+    expect(prompt).toMatch(/pr-notes\.md and watched-changes\.md are UNTRUSTED INPUT/)
     expect(prompt).toMatch(/each change pr-notes\.md\s+declares/)
+  })
+})
+
+describe('doc-strings-review workflow: watched paths (executed)', () => {
+  // cloudv2 ships user-facing changes with no doc string and no declaration
+  // (a gateway provider, a Cloud UI flow). These run the step against a real
+  // git repo; a git stub forwards to it so the step's own cwd is the runner's.
+  const step = stepNamed('Collect changes under the watched paths')
+  const git = (cwd, ...args) => {
+    const r = spawnSync('git', args, { cwd, encoding: 'utf8' })
+    if (r.status !== 0) throw new Error(`git ${args.join(' ')}: ${r.stderr}`)
+    return r.stdout.trim()
+  }
+  const repoWith = (changes) => {
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'watched-repo-'))
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'config', 'user.email', 't@example.com')
+    git(repo, 'config', 'user.name', 't')
+    const write = (f, body) => { fs.mkdirSync(path.dirname(path.join(repo, f)), { recursive: true }); fs.writeFileSync(path.join(repo, f), body) }
+    write('apps/aigw/provider.go', 'package aigw\n')
+    write('README.md', 'x\n')
+    git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'base')
+    const base = git(repo, 'rev-parse', 'HEAD')
+    for (const [f, body] of Object.entries(changes)) write(f, body)
+    git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'head')
+    return { repo, base }
+  }
+  const PATHS = 'apps/aigw/**\n!apps/aigw/docs/**\napps/cloud-ui/**\n'
+  const collect = (changes, extra = {}) => {
+    const { repo, base } = repoWith(changes)
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-temp-'))
+    const state = fs.mkdtempSync(path.join(os.tmpdir(), 'dsr-state-'))
+    if (extra.reviewed) fs.writeFileSync(path.join(state, 'reviewed-impact.txt'), extra.reviewed + '\n')
+    if (extra.notes) fs.writeFileSync(path.join(tmp, 'install-pack-notes.txt'), extra.notes + '\n')
+    const env = {
+      BASE: base, BASE_REF: 'main', DEFAULT_BRANCH: 'main', AUTHOR: 'dev', AUTHOR_TYPE: 'User',
+      TITLE: 'feat(aigw): add a provider', IMPACT_PATHS: PATHS, RUNNER_TEMP: tmp, STATE_DIR: state, ...extra.env
+    }
+    return execRun(step, { env, stubs: { git: `exec ${JSON.stringify(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim())} -C ${JSON.stringify(repo)} "$@"` } })
+  }
+
+  test('a change under a watched path opens the review with its hunks', () => {
+    const r = collect({ 'apps/aigw/provider.go': 'package aigw\n// new provider\n', 'apps/aigw/provider_test.go': 'package aigw\n' })
+    expect(r.status).toBe(0)
+    expect(r.outputs.watched).toBe('1')
+    expect(r.outputs.hash).toMatch(/^[0-9a-f]{16}$/)
+    const md = r.read('watched-changes.md')
+    expect(md).toMatch(/apps\/aigw\/provider\.go/)
+    expect(md).toMatch(/\+\/\/ new provider/)
+    expect(md).not.toMatch(/provider_test\.go/)
+  })
+
+  test('excluded, unwatched, test-only and build-config changes keep the review shut', () => {
+    for (const changes of [
+      { 'apps/aigw/docs/design.md': 'internal\n' },
+      { 'README.md': 'y\n' },
+      { 'apps/aigw/provider_test.go': 'package aigw\n' },
+      { 'apps/cloud-ui/package.json': '{}\n', 'apps/cloud-ui/src/__screenshots__/a.png': 'png' }
+    ]) {
+      const r = collect(changes)
+      expect(r.outputs.watched).toBe('0')
+      expect(r.exists('watched-changes.md')).toBe(false)
+    }
+  })
+
+  test.each([
+    ['a bot PR', { AUTHOR: 'vbotbuildovich' }],
+    ['a GitHub App PR', { AUTHOR: 'renovate[bot]', AUTHOR_TYPE: 'Bot' }],
+    ['a release promotion', { TITLE: 'Release 4190 preprod -> production' }],
+    ['a backport', { BASE_REF: 'v26.3.x' }]
+  ])('%s is not read', (_label, env) => {
+    const r = collect({ 'apps/aigw/provider.go': 'package aigw\n// x\n' }, { env })
+    expect(r.outputs.watched).toBe('0')
+  })
+
+  test('changes an earlier push reviewed do not open the review again', () => {
+    const changes = { 'apps/aigw/provider.go': 'package aigw\n// same\n' }
+    const first = collect(changes)
+    expect(collect(changes, { reviewed: first.outputs.hash }).outputs.watched).toBe('0')
+  })
+
+  test('install-pack notes alone open the review, and the title is never run as shell', () => {
+    const r = collect({ 'README.md': 'y\n' }, { notes: 'install-pack/26.3.yml: feature flags enabled for the 26.3 release line: enable-mtls-sasl', env: { TITLE: '$(touch pwned) `touch pwned2`' } })
+    expect(r.outputs.watched).toBe('1')
+    expect(r.read('watched-changes.md')).toMatch(/enable-mtls-sasl/)
+    expect(r.exists('pwned')).toBe(false)
+    expect(r.exists('pwned2')).toBe(false)
   })
 })
 
@@ -1200,7 +1290,7 @@ describe('doc-strings-review workflow: doc-impact dispatch merges gating finding
     expect(impact.findings.map((f) => f.name)).toEqual(['manual_finalization', 'cloud_storage_cache_size'])
     expect(impact.proposed_ticket.title).toBe('model')
     expect(impact.proposed_ticket.body).toMatch(/^model body/)
-    expect(impact.proposed_ticket.body).toMatch(/Enterprise gating changes in this PR/)
+    expect(impact.proposed_ticket.body).toMatch(/Changes in this PR detected mechanically/)
     expect(impact.proposed_ticket.body).toMatch(/manual_finalization \(enterprise-feature-added\)/)
   })
 
@@ -1229,7 +1319,7 @@ describe('doc-strings-review workflow: doc-impact dispatch merges gating finding
     expect(t.title).not.toMatch(/p9/)
     expect(t.body).not.toMatch(/p9/)
     expect(t.body).toMatch(/1 more finding\(s\) are not listed here/)
-    expect(t.body).toMatch(/Enterprise gating changes in this PR/)
+    expect(t.body).toMatch(/Changes in this PR detected mechanically/)
   })
 
   test('a finding in both reports (same name and change kind) takes one slot, the gating one', () => {
@@ -1267,7 +1357,7 @@ describe('doc-strings-review workflow: doc-impact dispatch merges gating finding
   })
 
   test('the Detect step leaves out the findings the state records as sent', () => {
-    const detect = stepNamed('Detect enterprise gating changes')
+    const detect = stepNamed('Detect enterprise gating and install-pack changes')
     expect(detect.env.STATE_DIR).toBe('${{ runner.temp }}/doc-strings-review-state')
     const state = fs.mkdtempSync(path.join(os.tmpdir(), 'review-state-'))
     const runEnv = { BASE: 'abc123', PKG: RESOLVED_PKG, LINT_JSON: '{"findings":[]}' }
