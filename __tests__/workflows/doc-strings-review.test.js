@@ -656,7 +656,7 @@ describe('doc-strings-review workflow: no bot token while the model runs', () =>
     // the change the gating detector exists to file.
     const assume = stepNamed('Assume the AWS role for the doc-impact dispatch')
     expect(assume.if).toMatch(/steps\.lint\.outputs\.declarations != '0' \|\| steps\.lint\.outputs\.removals != '0' \|\| steps\.enterprise\.outputs\.found != '0' \|\| steps\.notes\.outputs\.declared == '1' \|\| steps\.watched\.outputs\.watched == '1'\)/)
-    expect(assume.if).toMatch(/\(hashFiles\('doc-impact\.json'\) != '' && \(steps\.review\.outcome == 'success' \|\| steps\.review\.outcome == 'failure'\)\) \|\| steps\.enterprise\.outputs\.found != '0'\) && !inputs\.impact_dry_run$/)
+    expect(assume.if).toMatch(/\(hashFiles\('doc-impact\.json'\) != '' && \(steps\.review\.outcome == 'success' \|\| steps\.review\.outcome == 'failure'\)\) \|\| steps\.enterprise\.outputs\.found != '0'\) && steps\.hold\.outputs\.held != 'true'$/)
   })
 
   // Evaluates a step's `if:` the way Actions does for the operators these
@@ -676,14 +676,16 @@ describe('doc-strings-review workflow: no bot token while the model runs', () =>
     return Boolean(new Function(`return (${js})`)())
   }
   const oidc = { aws_region: 'us-east-2', aws_role_name_prefix: 'sdlc-' }
-  const run = ({ lint = '0', removals = '0', enterprise = '0', notes = '0', watched = '0', review = 'skipped', files = [], inputs = oidc }) => ({
+  const run = ({ lint = '0', removals = '0', enterprise = '0', pack = '0', notes = '0', watched = '0', review = 'skipped', files = [], inputs = oidc }) => ({
     inputs,
     files,
     steps: {
       lint: { outputs: { declarations: lint, removals } },
-      enterprise: { outputs: { found: enterprise } },
+      enterprise: { outputs: { found: enterprise, install_pack: pack } },
       notes: { outputs: { declared: notes } },
       watched: { outputs: { watched } },
+      // As the hold step decides it (executed in its own tests below).
+      hold: { outputs: { held: String(Boolean(inputs.impact_dry_run) && (watched === '1' || pack !== '0')) } },
       review: { outcome: review, outputs: {} }
     }
   })
@@ -699,7 +701,9 @@ describe('doc-strings-review workflow: no bot token while the model runs', () =>
     ['a review opened only by a declared change that wrote doc-impact.json', { notes: '1', review: 'success', files: ['doc-impact.json'] }, true],
     ['a review opened only by a declared change that wrote no report', { notes: '1', review: 'success' }, false],
     ['a review opened only by watched changes that wrote doc-impact.json', { watched: '1', review: 'success', files: ['doc-impact.json'] }, true],
-    ['a dry run, which dispatches nothing', { enterprise: '2', inputs: { ...oidc, impact_dry_run: true } }, false]
+    ['a dry run with install-pack findings, which dispatches nothing', { enterprise: '2', pack: '2', inputs: { ...oidc, impact_dry_run: true } }, false],
+    ['a dry run with watched changes, which dispatches nothing', { watched: '1', review: 'success', files: ['doc-impact.json'], inputs: { ...oidc, impact_dry_run: true } }, false],
+    ['a dry run opened only by doc strings, which still dispatches', { lint: '3', review: 'success', files: ['doc-impact.json'], inputs: { ...oidc, impact_dry_run: true } }, true]
   ])('the dispatch re-fetches the token for %s: %s', (_, shape, expected) => {
     const assume = stepNamed('Assume the AWS role for the doc-impact dispatch')
     expect(evalIf(assume.if, run(shape))).toBe(expected)
@@ -1213,6 +1217,33 @@ describe('doc-strings-review workflow: declared changes (executed)', () => {
   })
 })
 
+describe('doc-strings-review workflow: dry run (executed)', () => {
+  // impact_dry_run holds back only what impact_paths opened, so a repo that
+  // already files doc-impact tickets keeps filing them during the dry run,
+  // and a held run records nothing, so its changes are reviewed again (and
+  // filed) once dry run is off.
+  const hold = stepNamed('Decide whether dry run holds this report')
+  const held = (env) => execRun(hold, { env }).outputs.held
+  test.each([
+    ['dry run off', { DRY_RUN: 'false', WATCHED: '1', INSTALL_PACK: '3' }, 'false'],
+    ['watched changes', { DRY_RUN: 'true', WATCHED: '1', INSTALL_PACK: '0' }, 'true'],
+    ['install-pack findings', { DRY_RUN: 'true', WATCHED: '0', INSTALL_PACK: '2' }, 'true'],
+    ['only the existing doc-string lane', { DRY_RUN: 'true', WATCHED: '0', INSTALL_PACK: '0' }, 'false'],
+    ['the watched and install-pack steps skipped', { DRY_RUN: 'true', WATCHED: '', INSTALL_PACK: '' }, 'false']
+  ])('%s', (_label, env, expected) => {
+    expect(held(env)).toBe(expected)
+  })
+  test('a held run records nothing, gets no dispatch token, and the dispatch writes the summary instead', () => {
+    expect(stepNamed('Record the reviewed fingerprints').if).toMatch(/&& steps\.hold\.outputs\.held != 'true'$/)
+    expect(stepNamed('Assume the AWS role for the doc-impact dispatch').if).toMatch(/&& steps\.hold\.outputs\.held != 'true'$/)
+    expect(stepNamed('Dispatch doc-impact').env.DRY_RUN).toBe('${{ steps.hold.outputs.held }}')
+    const ids = job.steps.map((s) => s.id)
+    expect(ids.indexOf('hold')).toBeGreaterThan(ids.indexOf('watched'))
+    expect(ids.indexOf('hold')).toBeGreaterThan(ids.indexOf('enterprise'))
+    expect(ids.indexOf('hold')).toBeLessThan(ids.indexOf('record'))
+  })
+})
+
 describe('doc-strings-review workflow: watched paths (executed)', () => {
   // cloudv2 ships user-facing changes with no doc string and no declaration
   // (a gateway provider, a Cloud UI flow). These run the step against a real
@@ -1291,6 +1322,48 @@ describe('doc-strings-review workflow: watched paths (executed)', () => {
     expect(collect(changes, { reviewed: first.outputs.hash }).outputs.watched).toBe('0')
   })
 
+  test('updating the branch from the base does not change the dedupe hash', () => {
+    // The PR changes line 30 of a file; main then adds a line at the top of
+    // the same file, and the checkout becomes the merge of the PR into the
+    // new main. Blob ids and hunk line numbers move, the PR's change does not.
+    const repo = fs.mkdtempSync(path.join(os.tmpdir(), 'watched-update-'))
+    git(repo, 'init', '-q', '-b', 'main')
+    git(repo, 'config', 'user.email', 't@example.com')
+    git(repo, 'config', 'user.name', 't')
+    const file = path.join(repo, 'apps/aigw/provider.go')
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    const lines = Array.from({ length: 40 }, (_, i) => `// line ${i}`)
+    fs.writeFileSync(file, lines.join('\n') + '\n')
+    git(repo, 'add', '-A'); git(repo, 'commit', '-q', '-m', 'base')
+    const base = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'checkout', '-q', '-b', 'pr')
+    fs.writeFileSync(file, lines.map((l, i) => (i === 30 ? '// a new provider' : l)).join('\n') + '\n')
+    git(repo, 'commit', '-q', '-am', 'pr')
+    git(repo, 'checkout', '-q', 'main')
+    fs.writeFileSync(file, ['// added on main', ...lines].join('\n') + '\n')
+    git(repo, 'commit', '-q', '-am', 'main moves on')
+    const newMain = git(repo, 'rev-parse', 'HEAD')
+    git(repo, 'checkout', '-q', '-b', 'merge')
+    git(repo, 'merge', '-q', '--no-edit', 'pr')
+    const runAt = (ref, baseSha) => {
+      git(repo, 'checkout', '-q', ref)
+      const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'runner-temp-'))
+      const state = fs.mkdtempSync(path.join(os.tmpdir(), 'dsr-state-'))
+      const env = { BASE: baseSha, BASE_REF: 'main', DEFAULT_BRANCH: 'main', AUTHOR: 'dev', AUTHOR_TYPE: 'User', TITLE: 'feat: x', IMPACT_PATHS: PATHS, RUNNER_TEMP: tmp, STATE_DIR: state }
+      return execRun(step, { env, stubs: { git: `exec ${JSON.stringify(spawnSync('which', ['git'], { encoding: 'utf8' }).stdout.trim())} -C ${JSON.stringify(repo)} "$@"` } })
+    }
+    const before = runAt('pr', base)
+    const after = runAt('merge', newMain)
+    expect(before.outputs.watched).toBe('1')
+    expect(after.outputs.watched).toBe('1')
+    expect(after.outputs.hash).toBe(before.outputs.hash)
+    // A change to the PR's own lines still gives a new hash.
+    git(repo, 'checkout', '-q', 'pr')
+    fs.writeFileSync(file, lines.map((l, i) => (i === 30 ? '// a different provider' : l)).join('\n') + '\n')
+    git(repo, 'commit', '-q', '-am', 'pr 2')
+    expect(runAt('pr', base).outputs.hash).not.toBe(before.outputs.hash)
+  })
+
   test('impact_paths with only excludes watches nothing', () => {
     const r = collect({ 'apps/aigw/provider.go': 'package aigw\n// x\n' }, { env: { IMPACT_PATHS: '!apps/aigw/docs/**\n# comment\n' } })
     expect(r.outputs.watched).toBe('0')
@@ -1298,9 +1371,9 @@ describe('doc-strings-review workflow: watched paths (executed)', () => {
   })
 
   test('install-pack notes alone open the review, and the title is never run as shell', () => {
-    const r = collect({ 'README.md': 'y\n' }, { notes: 'install-pack/26.3.yml: feature flags enabled for the 26.3 release line: enable-mtls-sasl', env: { TITLE: '$(touch pwned) `touch pwned2`' } })
+    const r = collect({ 'README.md': 'y\n' }, { notes: 'install-pack/26.3.yml: feature flags enabled for the 26.3 release line: flag-c', env: { TITLE: '$(touch pwned) `touch pwned2`' } })
     expect(r.outputs.watched).toBe('1')
-    expect(r.read('watched-changes.md')).toMatch(/enable-mtls-sasl/)
+    expect(r.read('watched-changes.md')).toMatch(/flag-c/)
     expect(r.exists('pwned')).toBe(false)
     expect(r.exists('pwned2')).toBe(false)
   })

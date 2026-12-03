@@ -9,15 +9,16 @@ const {
 
 const PATH = 'install-pack/26.3.yml'
 
-// A pack in the shape of cloudv2's install-pack/26.3.yml, cut down.
+// A pack in the shape of a cloudv2 install pack, cut down. Every value is
+// made up: cloudv2 is private and this repository is public.
 function pack ({
   redpanda = '26.3.1',
   varsRedpanda = redpanda,
   oxla = '"1.6.0"',
-  connect = '4.120.0',
-  consoleTag = 'master-4a5a5bf',
-  upgrades = '26.3.20261127121103',
-  flags = ['enable-ai-gateway', 'enable-kafka-connect'],
+  connect = '4.1.0',
+  consoleTag = 'master-0000001',
+  upgrades = '26.3.20260101000000',
+  flags = ['flag-a', 'flag-b'],
   managed = ['  - name: iceberg_enabled\n    cluster_types: [byoc]', '  - name: log_compression_type'],
   readonly = ['audit_log_num_partitions', 'tls_min_version'],
   tierPartitions = 1000,
@@ -31,7 +32,7 @@ function pack ({
     `  redpanda_connect_version: ${connect}`,
     `  redpanda_oxla_version: ${oxla}`,
     'upgrades_from:',
-    `  - ${upgrades} # release 4189`,
+    `  - ${upgrades} # release 1`,
     'feature_flags:',
     ...flags.map((f) => `  - ${f}`),
     'customer_managed_configs:',
@@ -39,13 +40,13 @@ function pack ({
     'readonly_cluster_config:',
     ...readonly.map((r) => `  - ${r}`),
     'config_profiles:',
-    '  test-tier-aws:',
+    '  test-tier-x:',
     '    cloud_provider: aws',
     '    cluster_config:',
     `      topic_partitions_per_shard: ${testTierPartitions}`,
-    '  tier-1-aws:',
+    '  tier-x:',
     '    cloud_provider: aws',
-    '    machine_type: i3en.xlarge',
+    '    machine_type: m.test',
     '    cluster_config:',
     `      topic_partitions_per_shard: ${tierPartitions}`,
     'artifacts:',
@@ -96,12 +97,38 @@ describe('install-pack changes', () => {
     expect(isNotableVersionChange('26.3.1', '26.3.2')).toBe(false)
     expect(isNotableVersionChange('1.5.2', '1.6.0')).toBe(true)
     expect(isNotableVersionChange('master-abc', '26.3.1')).toBe(false)
+    // Redpanda SQL's first GA of a line is .0.
+    expect(isNotableVersionChange('1.6.0-rc2', '1.6.0')).toBe(true)
     const ga = comparePack(PATH, pack({ redpanda: '26.3.1-rc5' }), pack())
     expect(kinds(ga)).toEqual(['cloud-version-changed redpanda_version 26.3'])
     const sql = comparePack(PATH, pack({ oxla: '"1.5.2"' }), pack())
     expect(kinds(sql)).toEqual(['cloud-version-changed redpanda_oxla_version 26.3'])
     expect(sql.findings[0].summary).toMatch(/Redpanda SQL from 1\.5\.2 to 1\.6\.0/)
     expect(comparePack(PATH, pack(), pack({ redpanda: '26.3.2' })).findings).toEqual([])
+  })
+
+  test('patch GAs, patch hotfixes from an RC and downgrades are not reported', () => {
+    expect(isNotableVersionChange('1.3.3-rc1', '1.3.4')).toBe(false)
+    expect(isNotableVersionChange('1.0.2-rc2', '1.0.2')).toBe(false)
+    expect(isNotableVersionChange('1.0.2-rc1', '1.0.1')).toBe(false)
+    expect(isNotableVersionChange('26.3.1', '26.2.9')).toBe(false)
+    expect(isNotableVersionChange('2.0.0', '1.9.0')).toBe(false)
+    expect(comparePack(PATH, pack({ oxla: '"1.6.3-rc1"' }), pack({ oxla: '"1.6.4"' })).findings).toEqual([])
+    expect(comparePack(PATH, pack({ oxla: '"1.6.1-rc1"' }), pack({ oxla: '"1.6.0"' })).findings).toEqual([])
+  })
+
+  test('a 0.x pack, which cloudv2 adds for nightly builds, is no release line', () => {
+    expect(comparePack('install-pack/0.0.yml', null, pack()).findings).toEqual([])
+    expect(comparePack('install-pack/0.0.yml', pack(), pack({ readonly: ['sasl_mechanisms'] })).findings).toEqual([])
+  })
+
+  test('one property changed two ways across packs is one finding, named once', () => {
+    const r = detectInstallPackChanges([
+      { path: 'install-pack/26.2.yml', base: pack(), head: pack({ managed: ['  - name: iceberg_enabled', '  - name: log_compression_type'] }) },
+      { path: 'install-pack/26.3.yml', base: pack({ managed: ['  - name: log_compression_type'] }), head: pack() }
+    ])
+    expect(kinds(r)).toEqual(['cloud-property-customer-managed-added iceberg_enabled'])
+    expect(r.findings[0].summary).toMatch(/^`iceberg_enabled` was added to `customer_managed_configs` in `install-pack\/26\.3\.yml`.* Also in another pack: .*from byoc to all cluster types/)
   })
 
   test('a version changed only under vars is reported, keyed on the release line', () => {
@@ -116,9 +143,9 @@ describe('install-pack changes', () => {
 
   test('console tag, upgrades_from, Connect and test-profile changes are silent', () => {
     const r = comparePack(PATH, pack(), pack({
-      consoleTag: 'master-ffffff1',
-      upgrades: '26.3.20261201000000',
-      connect: '4.121.0',
+      consoleTag: 'master-0000002',
+      upgrades: '26.3.20260102000000',
+      connect: '4.2.0',
       testTierPartitions: 2000
     }))
     expect(r.findings).toEqual([])
@@ -126,12 +153,12 @@ describe('install-pack changes', () => {
   })
 
   test('feature flags and customer profile changes become notes, not findings', () => {
-    const r = comparePack(PATH, pack(), pack({ flags: ['enable-ai-gateway', 'enable-mtls-sasl'], tierPartitions: 1500 }))
+    const r = comparePack(PATH, pack(), pack({ flags: ['flag-a', 'flag-c'], tierPartitions: 1500 }))
     expect(r.findings).toEqual([])
     expect(r.notes).toEqual([
-      'install-pack/26.3.yml: feature flags enabled for the 26.3 release line: enable-mtls-sasl',
-      'install-pack/26.3.yml: feature flags no longer enabled for the 26.3 release line: enable-kafka-connect',
-      'install-pack/26.3.yml: config profile tier-1-aws: cluster_config.topic_partitions_per_shard 1000 -> 1500'
+      'install-pack/26.3.yml: feature flags enabled for the 26.3 release line: flag-c',
+      'install-pack/26.3.yml: feature flags no longer enabled for the 26.3 release line: flag-b',
+      'install-pack/26.3.yml: config profile tier-x: cluster_config.topic_partitions_per_shard 1000 -> 1500'
     ])
   })
 

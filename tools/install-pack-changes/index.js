@@ -18,8 +18,9 @@
  *     own (cloudv2 docs-property-sync-dispatch.yml), but a property that
  *     newly reaches Cloud users can need prose beyond the reference row;
  *   - a new install-pack file: a new Cloud release line;
- *   - a Redpanda or Redpanda SQL version that changes major or minor, or
- *     goes from a pre-release to a release, inside a pack.
+ *   - a Redpanda or Redpanda SQL version that moves up a major or minor,
+ *     or reaches the first release of a line from its pre-release, inside
+ *     a pack.
  *
  * Summarized for the model, not filed: feature_flags and config_profiles
  * changes. Most feature flags gate infrastructure (EKS add-ons, quota
@@ -27,7 +28,8 @@
  * the model, with the docs to hand, can tell which matter.
  *
  * Ignored: everything else (image tags, SHAs, upgrades_from, artifacts,
- * Connect and console versions, patch bumps, and the test-* profiles).
+ * Connect and console versions, patch bumps, downgrades, the test-*
+ * profiles, and 0.x packs, which cloudv2 adds for nightly builds).
  *
  * The two property sections are the ones cloudv2
  * .github/scripts/check_property_sections.py hashes and
@@ -36,7 +38,9 @@
 
 const YAML = require('yaml')
 
-const PACK_PATH = /^install-pack\/(\d+)\.(\d+)\.ya?ml$/
+// Major 1 and up: cloudv2 has added install-pack/0.0.yml for a nightly
+// build, which is no Cloud release line.
+const PACK_PATH = /^install-pack\/([1-9]\d*)\.(\d+)\.ya?ml$/
 
 const PROPERTIES_PAGE = 'https://docs.redpanda.com/cloud-data-platform/reference/properties/cluster-properties/'
 const CONFIG_PAGE = 'https://docs.redpanda.com/cloud-data-platform/manage/cluster-maintenance/config-cluster/'
@@ -109,23 +113,27 @@ function versionsOf (pack, key) {
   return [top, vars]
 }
 
-/** {major, minor, pre} for "26.3.1", "v26.3.1-rc2" or "1.6.0"; null otherwise. */
+/** {major, minor, patch, pre} for "26.3.1", "v26.3.1-rc2" or "1.6.0"; null otherwise. */
 function parseVersion (v) {
-  const m = /^v?(\d+)\.(\d+)(?:\.\d+)?(-.+)?$/.exec(String(v || '').trim())
-  return m ? { major: Number(m[1]), minor: Number(m[2]), pre: Boolean(m[3]) } : null
+  const m = /^v?(\d+)\.(\d+)(?:\.(\d+))?(-.+)?$/.exec(String(v || '').trim())
+  return m ? { major: Number(m[1]), minor: Number(m[2]), patch: Number(m[3] || 0), pre: Boolean(m[4]) } : null
 }
 
 /**
- * Whether a version change is one a page states: a new major or minor, or a
- * pre-release becoming a release (26.3.1-rc5 -> 26.3.1, the GA). A patch
- * bump, or one side that does not parse, is not.
+ * Whether a version change is one a page states: a move up to a new major or
+ * minor, or the first release of a line reached from its pre-release
+ * (26.3.1-rc5 -> 26.3.1, the GA; Redpanda's first GA is .1, Redpanda SQL's
+ * .0). A patch bump or patch GA (1.3.3-rc1 -> 1.3.4, 1.0.2-rc2 -> 1.0.2), a
+ * downgrade or revert, or one side that does not parse, is not.
  */
 function isNotableVersionChange (before, after) {
   const a = parseVersion(before)
   const b = parseVersion(after)
   if (!a || !b) return false
-  if (a.major !== b.major || a.minor !== b.minor) return true
-  return a.pre && !b.pre
+  if (a.major !== b.major || a.minor !== b.minor) {
+    return b.major > a.major || (b.major === a.major && b.minor > a.minor)
+  }
+  return a.pre && !b.pre && a.patch === b.patch && b.patch <= 1
 }
 
 const scope = (types) => (types.length ? types.join(', ') : 'all cluster types')
@@ -276,18 +284,37 @@ function profileNotes (before, after) {
   return notes
 }
 
+// When one PR changes a property in several ways across packs, the merged
+// finding takes the kind that matters most to a reader.
+const PROPERTY_KIND_ORDER = [
+  'cloud-property-customer-managed-added',
+  'cloud-property-customer-managed-removed',
+  'cloud-property-scope-changed',
+  'cloud-property-readonly-added',
+  'cloud-property-readonly-removed'
+]
+
 /**
- * Merge the findings for one change across packs: the same property added to
- * 26.2 and 26.3 in one PR is one finding (the receiver dedupes on name and
- * change kind), naming every pack.
+ * Merge the findings for one change across packs, naming every pack: the
+ * same property added to 26.2 and 26.3 in one PR is one finding. Property
+ * findings merge by name whatever their kind (added in 26.1, scope widened
+ * in 26.2), because the receiver keys its ticket comments on the name, and
+ * a second finding with the same name would be dropped there.
  */
 function mergeAcrossPacks (findings) {
   const byKey = new Map()
   for (const f of findings) {
-    const key = `${f.name} ${f.change_kind}`
+    const key = f.surface === 'cloud-property' ? `${f.surface} ${f.name}` : `${f.name} ${f.change_kind}`
     const prev = byKey.get(key)
-    if (prev) prev.summary += ` Also in another pack: ${f.summary}`
-    else byKey.set(key, { ...f })
+    if (!prev) { byKey.set(key, { ...f }); continue }
+    // The kind that matters most leads, and its summary comes first.
+    const rank = (k) => { const i = PROPERTY_KIND_ORDER.indexOf(k); return i < 0 ? PROPERTY_KIND_ORDER.length : i }
+    if (rank(f.change_kind) < rank(prev.change_kind)) {
+      prev.summary = `${f.summary} Also in another pack: ${prev.summary}`
+      prev.change_kind = f.change_kind
+    } else {
+      prev.summary += ` Also in another pack: ${f.summary}`
+    }
   }
   return [...byKey.values()]
 }

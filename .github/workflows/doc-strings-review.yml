@@ -142,10 +142,14 @@ on:
         default: ""
       impact_dry_run:
         description: >-
-          Write doc-impact findings to the job summary instead of dispatching
-          them, so no ticket is filed. Doc-string suggestions still post on
-          the PR as usual. For trying impact_paths on a repo before its
-          findings file tickets.
+          Write the findings that impact_paths opens (watched changes and
+          install-pack changes) to the job summary instead of dispatching
+          them, so they file no ticket. A report from the caller's existing
+          doc-string surfaces alone still dispatches, and doc-string
+          suggestions still post on the PR as usual. A held run records
+          nothing as reviewed, so the first push after dry run is turned off
+          reviews the same changes again and files them. For trying
+          impact_paths on a repo before its findings file tickets.
         type: boolean
         default: false
       dispatch_repo:
@@ -696,6 +700,7 @@ jobs:
           elif [ "${AUTHOR_TYPE:-}" = "Bot" ] || [[ "${AUTHOR:-}" =~ (\[bot\]$|^vbotbuildovich$|^renovate|^dependabot) ]]; then pack_skip="the PR is by $AUTHOR"
           elif [[ "${TITLE:-}" =~ ^[Rr]elease[[:space:]].*(->|→) ]]; then pack_skip="the PR is a release promotion"
           fi
+          pack_found=0
           if [ -d install-pack ] && [ -n "$pack_skip" ]; then
             echo "Install packs not checked: $pack_skip."
           elif [ -d install-pack ]; then
@@ -705,7 +710,6 @@ jobs:
             npx --yes --package="$PKG" doc-tools detect-install-pack-changes --repo . --diff "$BASE" --format json \
               --notes-output "$RUNNER_TEMP/install-pack-notes.txt" ${exclude[@]+"${exclude[@]}"} \
               > "$packs" 2> "$RUNNER_TEMP/install-pack-stderr.txt" || status=$?
-            pack_found=0
             if [ "$status" -eq 0 ] && [ -s "$packs" ]; then
               pack_found=$(jq -r 'if (.findings | type) == "array" then (.findings | length) else 0 end' "$packs" 2>/dev/null || echo 0)
             else
@@ -735,6 +739,7 @@ jobs:
             fi
           fi
           echo "found=$found" >> "$GITHUB_OUTPUT"
+          echo "install_pack=$pack_found" >> "$GITHUB_OUTPUT"
       # A user-facing change written in plain code (a limit, an enforcement
       # rule, a startup refusal) changes no doc string, so the lint above
       # never opens the review for it. streaming-enterprise PR 928 added a
@@ -867,9 +872,19 @@ jobs:
               git diff --no-color --no-ext-diff "$BASE"...HEAD -- "${spec[@]}"
             fi
           } > "$RUNNER_TEMP/watched.full" 2>/dev/null
-          # Hash before the cap, so a change past the cap still reopens it.
-          # shasum where sha256sum is missing (macOS, where the eval runs this script).
-          hash=$( { sha256sum 2>/dev/null || shasum -a 256; } < "$RUNNER_TEMP/watched.full" | cut -c1-16)
+          # The dedupe hash covers the notes, the file list and the changed
+          # lines, without the blob ids and hunk line numbers, which change
+          # when the PR's branch is updated from the base although its own
+          # changes do not. Hashed before the cap, so a change past the cap
+          # still reopens the review. shasum where sha256sum is missing
+          # (macOS, where the eval runs this script).
+          hash=$( {
+            if [ -s "$notes" ]; then cat "$notes"; fi
+            printf '%s\n' "$files"
+            if [ -n "$files" ]; then
+              git diff --no-color --no-ext-diff -U0 "$BASE"...HEAD -- "${spec[@]}" 2>/dev/null | grep -vE '^(index |@@ )' || true
+            fi
+          } | { sha256sum 2>/dev/null || shasum -a 256; } | cut -c1-16)
           if [ -n "${STATE_DIR:-}" ] && grep -qxF "$hash" "$STATE_DIR/reviewed-impact.txt" 2>/dev/null; then
             echo "These watched changes ($hash) were reviewed on an earlier push."; hash=""; finish
           fi
@@ -1539,12 +1554,33 @@ jobs:
           else
             gh api --method POST "repos/$GITHUB_REPOSITORY/issues/$PR/comments" -F body=@"$body.cut" > /dev/null
           fi
+      # Dry run holds back a report only when impact_paths opened something
+      # in this run: watched changes or install-pack findings. A report from
+      # the caller's existing doc-string surfaces alone goes out as before,
+      # so turning dry run on never pauses tickets the repo already files.
+      - name: Decide whether dry run holds this report
+        id: hold
+        env:
+          DRY_RUN: ${{ inputs.impact_dry_run }}
+          WATCHED: ${{ steps.watched.outputs.watched }}
+          INSTALL_PACK: ${{ steps.enterprise.outputs.install_pack }}
+        run: |
+          set -euo pipefail
+          held=false
+          if [ "${DRY_RUN:-false}" = "true" ]; then
+            case "${INSTALL_PACK:-0}" in ''|0|*[!0-9]*) pack=0 ;; *) pack=1 ;; esac
+            if [ "${WATCHED:-0}" = "1" ] || [ "$pack" = "1" ]; then held=true; fi
+          fi
+          echo "held=$held" >> "$GITHUB_OUTPUT"
       # Record what this run reviewed, only when the review actually ran:
       # claude-code-action exits 0 without running when the workflow file on
       # the PR differs from the default branch, and leaves no execution file.
+      # A held run records nothing: once dry run is off, the next push
+      # reviews the same changes again and files what the dry run held.
+      # Suggestions it posted are still recovered from their markers.
       - name: Record the reviewed fingerprints
         id: record
-        if: steps.review.outcome == 'success' && steps.review.outputs.execution_file != ''
+        if: steps.review.outcome == 'success' && steps.review.outputs.execution_file != '' && steps.hold.outputs.held != 'true'
         continue-on-error: true
         env:
           STATE_DIR: ${{ runner.temp }}/doc-strings-review-state
@@ -1639,7 +1675,7 @@ jobs:
       # Secrets Manager" steps above; change both copies together.
       - name: Assume the AWS role for the doc-impact dispatch
         id: aws_dispatch
-        if: (steps.lint.outputs.declarations != '0' || steps.lint.outputs.removals != '0' || steps.enterprise.outputs.found != '0' || steps.notes.outputs.declared == '1' || steps.watched.outputs.watched == '1') && inputs.aws_region != '' && inputs.aws_role_name_prefix != '' && ((hashFiles('doc-impact.json') != '' && (steps.review.outcome == 'success' || steps.review.outcome == 'failure')) || steps.enterprise.outputs.found != '0') && !inputs.impact_dry_run
+        if: (steps.lint.outputs.declarations != '0' || steps.lint.outputs.removals != '0' || steps.enterprise.outputs.found != '0' || steps.notes.outputs.declared == '1' || steps.watched.outputs.watched == '1') && inputs.aws_region != '' && inputs.aws_role_name_prefix != '' && ((hashFiles('doc-impact.json') != '' && (steps.review.outcome == 'success' || steps.review.outcome == 'failure')) || steps.enterprise.outputs.found != '0') && steps.hold.outputs.held != 'true'
         continue-on-error: true
         uses: aws-actions/configure-aws-credentials@v6
         with:
@@ -1666,7 +1702,7 @@ jobs:
           # is not the default branch, that it is stacked on another PR.
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
-          DRY_RUN: ${{ inputs.impact_dry_run }}
+          DRY_RUN: ${{ steps.hold.outputs.held }}
         run: |
           set -euo pipefail
           # On the OIDC path the token is fetched again after the review (the
@@ -1773,7 +1809,7 @@ jobs:
             {
               echo "## Doc-impact dry run: not dispatched"
               echo
-              echo "impact_dry_run is on, so this report did not reach the docs team. It is what would have been sent."
+              echo "impact_dry_run is on and this run has watched or install-pack changes, so this report did not reach the docs team. It is what would have been sent. Nothing was recorded as reviewed, so these changes are reviewed again once dry run is off."
               echo
               jq -r 'def line: tostring | gsub("[\r\n]+"; " ") | gsub("<"; "&lt;");
                 "Ticket: \(.proposed_ticket.title | line)", "",
