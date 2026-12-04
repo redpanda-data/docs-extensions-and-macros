@@ -501,7 +501,9 @@ For each item, the harness:
 
 An item whose `lint-findings.json` has no declarations and no removed
 surface lines gets no model call, because the workflow skips the pass in
-that case. It reports `GATE_CLOSED` and is left out of every score.
+that case, unless its description declares a change or it has a frozen
+`watched-changes.md`. It reports `GATE_CLOSED` and is left out of every
+score.
 
 === Running
 
@@ -551,6 +553,12 @@ as `partial:<repo>:<path>`. Not scored, because a finding names pages.
 |`reason` |One line on why the label holds.
 |`stacked_on` |Optional: the id of the item this PR is stacked on or follows
 up, for the duplicate rate. A backport is stacked on its original.
+|`impact_paths` |Optional: the caller's `impact_paths` (newline-separated
+globs) to freeze `watched-changes.md` with, for a PR older than the
+caller's own watched paths. Without it, `--refresh-diffs` reads them from
+the caller workflow.
+|`author` |Optional: the PR author's login, which the watched-paths step
+reads to skip bot PRs.
 |===
 
 Seeded items also carry provenance the harness does not read:
@@ -581,9 +589,11 @@ An item file keeps its frozen inputs and recordings beside it, in
 This repository is public. An item carries its PR's title and
 description, its fixture carries the PR's source diff, and its recording
 carries docs answers to questions about that diff, so items from a private
-repository such as streaming-enterprise never go in
+repository such as streaming-enterprise or redpanda-operator never go in
 `doc-impact/items.json`. Keep them in a private location of their own and
-run them with `--items <private-dir>/items.json`.
+run them with `--items <private-dir>/items.json`. When `doc-impact/items.json`
+holds no items, the doc-impact eval workflow skips the replay and says so in
+the job summary.
 
 ==== Seeding items from past PRs
 
@@ -631,8 +641,14 @@ because clones of the large repos take real disk space. The workflow can
 also skip declarations reviewed on earlier pushes; a frozen item always
 covers the whole PR.
 
+When the caller passes `impact_paths` (or the item sets them),
+`--refresh-diffs` also freezes `watched-changes.md` by running the
+workflow's own "Collect changes under the watched paths" step in the clone,
+after the install-pack check that feeds it notes.
+
 When an item's frozen `lint-findings.json` has no declarations and no
-removals, the workflow would never run the pass on it. The item reports
+removals, nothing is declared in its description, and it has no
+`watched-changes.md`, the workflow would never run the pass on it. The item reports
 `GATE_CLOSED` and is left out of every score: a `no_change` item would
 otherwise earn an abstention the pass never made, and a `needs_docs` item
 could never be flagged.
