@@ -427,9 +427,10 @@ throttle_quota_probe() {
     left=$(( budget - (SECONDS - started) ))
     (( left > 0 )) || break
     # One record of random data is over the 1 KB/s quota; data that
-    # compresses well is not.
+    # compresses well is not. rpk retries a produce without limit unless it
+    # has a delivery timeout, so the budget bounds it.
     { head -c 3000 /dev/urandom | base64 | tr -d '\n'; echo; } \
-      | docker exec -i redpanda-0 rpk topic produce metrics-quota-probe \
+      | docker exec -i redpanda-0 rpk topic produce metrics-quota-probe --delivery-timeout "${left}s" \
           -X "globals.kafka_protocol_request_client_id=$QUOTA_PROBE_CLIENT" "${rpk_auth[@]}" >/dev/null 2>&1 || true
     for url in "${ADMIN_URLS[@]}"; do
       # Not a pipe into grep -q: under pipefail, grep exiting early fails the pipeline.
@@ -441,7 +442,9 @@ throttle_quota_probe() {
       fi
     done
     (( throttled )) && break
-    sleep 3
+    left=$(( budget - (SECONDS - started) ))
+    (( left > 0 )) || break
+    sleep "$(( left < 3 ? left : 3 ))"
   done
   (( throttled )) || echo "⚠️  The quota probe client was never throttled; per-entity quota metrics will be missing."
 }
