@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.69.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.68.1...v5.69.0) (2026-12-04)
+
+
+### Features
+
+* doc impact from cloudv2 install packs and watched paths ([#575](https://github.com/redpanda-data/docs-extensions-and-macros/issues/575)) ([7f67468](https://github.com/redpanda-data/docs-extensions-and-macros/commit/7f67468fb17b09837814b17a198e963e8e2a242b))
+
 ## [5.68.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.68.0...v5.68.1) (2026-12-03)
 
 
