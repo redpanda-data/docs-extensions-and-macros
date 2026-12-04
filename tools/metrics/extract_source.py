@@ -329,6 +329,17 @@ def strip_comments(src):
     return "".join(out)
 
 
+def char_prefix(src, i):
+    """True when src[i] is the quote of a prefixed character literal such as
+    L'x' or u8'x'. A quote after any other letter or digit is a digit
+    separator, as in 1'000."""
+    for p in ("u8", "L", "u", "U"):
+        k = i - len(p)
+        if k >= 0 and src[k:i] == p and (k == 0 or not (src[k - 1].isalnum() or src[k - 1] == "_")):
+            return True
+    return False
+
+
 def mask_strings(src):
     """Blank the inside of string literals, keeping offsets, so a call
     written in a string is not found as a call. src has no comments."""
@@ -352,7 +363,7 @@ def mask_strings(src):
                 if out[k] != "\n":
                     out[k] = " "
             i = j + 1
-        elif src[i] == "'" and i > 0 and not src[i - 1].isalnum():
+        elif src[i] == "'" and i > 0 and (not src[i - 1].isalnum() or char_prefix(src, i)):
             j = i + 1
             while j < n and src[j] != "'":
                 if src[j] == "\\":
