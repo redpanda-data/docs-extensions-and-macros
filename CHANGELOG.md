@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.68.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.68.0...v5.68.1) (2026-12-03)
+
+
+### Reusable workflows and CI
+
+* **docs-pr-review:** run best-fit and ticket-delta reviews on Sonnet 5 ([#571](https://github.com/redpanda-data/docs-extensions-and-macros/issues/571)) ([7b34f73](https://github.com/redpanda-data/docs-extensions-and-macros/commit/7b34f7321518be5e59197f56f1844d6b83247d2a))
+
 ## [5.68.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.67.2...v5.68.0) (2026-11-24)
 
 
