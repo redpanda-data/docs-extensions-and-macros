@@ -1,5 +1,19 @@
 # Changelog
 
+## [5.69.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.68.1...v5.69.0) (2026-12-04)
+
+
+### Features
+
+* doc impact from cloudv2 install packs and watched paths ([#575](https://github.com/redpanda-data/docs-extensions-and-macros/issues/575)) ([7f67468](https://github.com/redpanda-data/docs-extensions-and-macros/commit/7f67468fb17b09837814b17a198e963e8e2a242b))
+
+## [5.68.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.68.0...v5.68.1) (2026-12-03)
+
+
+### Reusable workflows and CI
+
+* **docs-pr-review:** run best-fit and ticket-delta reviews on Sonnet 5 ([#571](https://github.com/redpanda-data/docs-extensions-and-macros/issues/571)) ([7b34f73](https://github.com/redpanda-data/docs-extensions-and-macros/commit/7b34f7321518be5e59197f56f1844d6b83247d2a))
+
 ## [5.68.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.67.2...v5.68.0) (2026-11-24)
 
 
