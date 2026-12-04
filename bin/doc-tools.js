@@ -3454,6 +3454,85 @@ programCli
   })
 
 /**
+ * detect-install-pack-changes
+ *
+ * @description
+ * Find the changes to Redpanda Cloud install packs (cloudv2
+ * install-pack/<major>.<minor>.yml) that Cloud users see: a property added to
+ * or removed from what they can set or read, a new release line, or a
+ * Redpanda or Redpanda SQL minor version change. Prints them as a doc-impact
+ * report. Feature flag and config profile changes are written to
+ * --notes-output for the review's model to judge, not reported.
+ *
+ * @example
+ * npx doc-tools detect-install-pack-changes --repo . --diff origin/main
+ *
+ * @exit 0 always: `{"findings":[]}` means nothing to report, including when
+ * git fails (the error goes to stderr).
+ */
+programCli
+  .command('detect-install-pack-changes')
+  .description('Find user-visible Redpanda Cloud install-pack changes (customer-managed and read-only properties, release lines, Redpanda versions) in a cloudv2 diff and print them as a doc-impact report')
+  .requiredOption('--repo <path>', 'Path to a cloudv2 checkout. Nothing is cloned.')
+  .requiredOption('--diff <base>', 'Base ref: changes in <base>...HEAD are inspected')
+  .option('--format <format>', 'Output format: json or human', 'json')
+  .option('--exclude <file>', 'File of already-dispatched findings, one "name change_kind" per line, to leave out of the report')
+  .option('--notes-output <file>', 'Write feature flag and config profile changes here, one line each, for the model')
+  .action((options) => {
+    const { spawnSync } = require('child_process')
+    const { detectInstallPackChanges, buildDocImpact, PACK_PATH } = require('../tools/install-pack-changes')
+    const { withoutSent } = require('../tools/enterprise-features/detect-gating-changes')
+    const empty = { findings: [] }
+    const git = (args) => spawnSync('git', args, { cwd: options.repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    // <base>...HEAD compares HEAD with the merge base, so the base side of
+    // each file is read there too.
+    const mb = git(['merge-base', options.diff, 'HEAD'])
+    const names = git(['diff', '--no-color', '--name-status', '--no-renames', `${options.diff}...HEAD`, '--', 'install-pack/'])
+    if (mb.status !== 0 || names.status !== 0) {
+      console.error(`git diff ${options.diff}...HEAD failed in ${options.repo}: ${((mb.stderr || '') + (names.stderr || '')).trim()}`)
+      console.log(JSON.stringify(empty))
+      return
+    }
+    const base = mb.stdout.trim()
+    const show = (ref, path) => {
+      const r = git(['show', `${ref}:${path}`])
+      return r.status === 0 ? r.stdout : null
+    }
+    const packs = []
+    for (const line of names.stdout.split('\n')) {
+      const [status, path] = line.split('\t')
+      if (!path || !PACK_PATH.test(path)) continue
+      packs.push({
+        path,
+        base: status === 'A' ? null : show(base, path),
+        head: status === 'D' ? null : show('HEAD', path)
+      })
+    }
+    let { findings, notes } = detectInstallPackChanges(packs)
+    if (options.exclude) {
+      try {
+        findings = withoutSent(findings, fs.readFileSync(options.exclude, 'utf8'))
+      } catch (err) {
+        console.error(`Could not read ${options.exclude}; nothing excluded: ${err.message}`)
+      }
+    }
+    if (options.notesOutput) {
+      try {
+        fs.writeFileSync(options.notesOutput, notes.length ? notes.join('\n') + '\n' : '')
+      } catch (err) {
+        console.error(`Could not write ${options.notesOutput}: ${err.message}`)
+      }
+    }
+    if (options.format === 'human') {
+      if (findings.length === 0 && notes.length === 0) { console.log('No user-visible install-pack changes.'); return }
+      for (const f of findings) console.log(`${f.change_kind}: ${f.name}`)
+      for (const n of notes) console.log(`note: ${n}`)
+      return
+    }
+    console.log(JSON.stringify(buildDocImpact(findings) || empty, null, 2))
+  })
+
+/**
  * declared-changes
  *
  * @description
