@@ -129,6 +129,16 @@ describe('generator output for valid help text (docs#2322 findings)', () => {
     expect(output).toContain('- name: ADP')
     expect(checkDescription(source, output, { textTransformations })).toEqual([])
   })
+
+  test.each([
+    ['a blank line inside a literal block', 'Example:\n\n  skills:\n\n    - name: ADP'],
+    ['a YAML block that starts with a bullet', 'Example:\n\n  - name: ADP\n  - name: ADP']
+  ])('replacement rules still skip %s', (_, source) => {
+    const textTransformations = { replacements: [{ pattern: '\\bADP\\b', replacement: 'Agentic Data Plane', flags: 'g' }] }
+    const output = generate(source, textTransformations)
+    expect(output).toContain('- name: ADP')
+    expect(checkDescription(source, output, { textTransformations })).toEqual([])
+  })
 })
 
 describe('checkDescription: other span breakage', () => {

@@ -114,16 +114,28 @@ function applySourceRewrites(text, textTransformations) {
       return out // formatDescription warns about and skips invalid patterns
     }
   }, line)
+  // convertIndentedCodeBlocksToAsciiDoc keeps a blank line in a literal or
+  // YAML block when the next line is indented, but ends a command example
+  // there. A YAML block can start with a bullet ("  - name: x" and a second
+  // YAML line), and is code all the same.
+  const indented = (line) => /^[ ]{2,}\S/.test(line)
+  const yamlStart = (line, next) =>
+    (/^[ ]{2,}-\s+\w+:(?:\s*$|\s+\S{1,20}\s*$)/.test(line) || /^[ ]{2,}\w+:\s*$/.test(line)) &&
+    !/^[ ]{2,}-\s+\w+:\s+\w+\s+\w+\s+\w+/.test(line) &&
+    next !== undefined && /^[ ]{2,}/.test(next) && /^[ ]*-?\s*(?:\w+:|\[)|^[ ]{4,}\S/.test(next)
   const codeLines = []
   const lines = text.split('\n')
   let inCode = false
+  let inCommand = false
   const masked = lines.map((line, i) => {
-    if (!/^[ ]{2,}\S/.test(line)) {
-      inCode = false
+    if (!indented(line)) {
+      if (!(inCode && !inCommand && line.trim() === '' && i + 1 < lines.length && indented(lines[i + 1]))) inCode = false
       return line
     }
-    const listProse = !inCode && (/^\s*(?:[-*]|\d+[.)])\s+/.test(line) || isListItemContinuation(lines, i))
+    const listProse = !inCode && !yamlStart(line, lines[i + 1]) &&
+      (/^\s*(?:[-*]|\d+[.)])\s+/.test(line) || isListItemContinuation(lines, i))
     if (listProse) return line
+    if (!inCode) inCommand = /^[ ]{2,}(--|rpk\s|\$\s)/.test(line)
     inCode = true
     return `\u0003${codeLines.push(line) - 1}\u0003`
   }).join('\n')
