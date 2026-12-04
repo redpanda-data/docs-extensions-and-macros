@@ -1151,7 +1151,7 @@ jobs:
       # passed by a classifier. A helper that fails sends no header, which is
       # the anonymous quota.
       - name: Build the docs MCP config
-        if: (steps.lint.outputs.declarations != '0' || steps.lint.outputs.removals != '0' || steps.notes.outputs.declared == '1')
+        if: (steps.lint.outputs.declarations != '0' || steps.lint.outputs.removals != '0' || steps.notes.outputs.declared == '1' || steps.watched.outputs.watched == '1')
         env:
           CLIENT_SECRET_ID: ${{ inputs.adp_client_secret_id }}
           DOCS_MCP_URL: https://docs.redpanda.com/mcp
