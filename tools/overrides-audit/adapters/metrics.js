@@ -35,6 +35,9 @@ const EXTRACTOR = path.join(__dirname, '..', '..', 'metrics', 'extract_source.py
 const META_FIELDS = ['upstream_ref', '_comment', 'retirement_pending', 'upstream_not_possible']
 // Stopgaps the release run compares with the scrape and the tooling.
 const RELEASE_RUN_FIELDS = ['unit', 'labels', 'requires']
+// KEEP rows whose prose is the help string but for docs markup. They say
+// what the help string says, so a candidate for that string conflicts with them.
+const MATCHES_HELP = new WeakSet()
 
 /**
  * List the metric families a Redpanda checkout registers at a git ref.
@@ -179,6 +182,7 @@ function classifyMetricDescription (name, override, family) {
       result.note = markupFree
         ? 'Differs from the help string only by a terminal period, which a help string does not take. The release run retires it.'
         : 'Differs from the help string only by docs markup. Nothing to upstream.'
+      if (!markupFree) MATCHES_HELP.add(result)
     } else {
       result.upstream_candidate_text = candidate
       if (result.class === CLASSES.UPSTREAMABLE) {
@@ -216,9 +220,10 @@ function classifyMetricDescription (name, override, family) {
 function mergeSharedSourceStrings (manifest) {
   const groups = new Map()
   for (const row of manifest) {
-    // A redundant override says what the help string says. It counts here,
-    // because a candidate for the same string would make the two disagree.
-    if (row.field !== 'description' || (row.upstream_candidate_text === undefined && row.class !== CLASSES.REDUNDANT)) continue
+    // A redundant override, or one that differs only by markup, says what the
+    // help string says. It counts here, because a candidate for the same
+    // string would make the two disagree.
+    if (row.field !== 'description' || (row.upstream_candidate_text === undefined && row.class !== CLASSES.REDUNDANT && !MATCHES_HELP.has(row))) continue
     const key = `${row.source_file}:${row.source_line}`
     if (!groups.has(key)) groups.set(key, [])
     groups.get(key).push(row)
