@@ -265,6 +265,8 @@ class handle_probe {
 namespace edge {
 void queue_probe::setup() {
     namespace sm = ss::metrics;
+    // A prefixed character literal holding a double quote must not start a string.
+    auto quote = L'"';
     _metrics.add_group(
       prometheus_sanitize::metrics_name("edge:queue"),
       {sm::make_queue_length("pending", [this] { return _pending; }, sm::description("Items waiting"))});
@@ -554,6 +556,10 @@ describeIfReady('metrics source inventory', () => {
 
     it('scans a file that only uses make_queue_length and maps it to gauge', () => {
       expect(edge.internal.vectorized_edge_queue_pending).toMatchObject({ type: 'gauge', help: 'Items waiting' })
+    })
+
+    it("finds a registration after a prefixed character literal such as L'\"'", () => {
+      expect(edge.internal.vectorized_edge_queue_pending).toBeDefined()
     })
   })
 
