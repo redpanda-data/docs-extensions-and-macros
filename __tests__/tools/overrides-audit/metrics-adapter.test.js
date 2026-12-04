@@ -194,6 +194,18 @@ describe('overrides audit, metrics surface', () => {
       }
     })
 
+    test('an override that matches the help string but for markup, and one that does not, give no candidate', () => {
+      const result = rows({
+        redpanda_gadget_up: { description: 'Whether the gadget is glossterm:up[].' },
+        vectorized_gadget_up: { description: 'Whether the gadget accepts requests.' }
+      })
+      for (const name of ['redpanda_gadget_up', 'vectorized_gadget_up']) {
+        const row = result[`${name}|description`]
+        expect(row.class).toBe(CLASSES.REVIEW)
+        expect(row.upstream_candidate_text).toBeUndefined()
+      }
+    })
+
     test('control: two overrides that both match the help string stay redundant', () => {
       const result = rows({
         redpanda_gadget_up: { description: 'Whether the gadget is up.' },
