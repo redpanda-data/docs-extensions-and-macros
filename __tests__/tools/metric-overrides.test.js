@@ -464,6 +464,9 @@ describeIfPython('metric overrides', () => {
     expect(lost.gaps.covered_by_override.map((gap) => gap.name)).toEqual(['redpanda_other_feature_total'])
     expect(lost.log).toMatch(/redpanda_new_feature_lag was exported by an earlier release's cluster and not by this one/)
     expect(run(overrides, ['--dataset-dir', dir, '--strict']).status).toBe(4)
+    // Without --dataset-dir, the dataset goes to the output directory, so the
+    // earlier releases are read from there.
+    expect(run(overrides, ['--output-dir', dir, '--strict']).status).toBe(4)
   })
 
   it('fails on an overrides file with the wrong shape', () => {
