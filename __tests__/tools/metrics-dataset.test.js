@@ -574,6 +574,14 @@ describe('doc-tools generate metrics-docs', () => {
       expect(seen[0]).toBe('v26.1.9=')
       expect(seen[1]).toBe(`v26.2.7=${path.join(real, 'inv.json')}`)
       expect(diffed.error).toBeUndefined()
+
+      // The baseline is never strict, even when the caller's environment says so.
+      fs.writeFileSync(path.join(bin, 'bash'), `#!/bin/sh\nprintf '%s=%s\\n' "$3" "$METRICS_STRICT" >> "${envLog}"\n`, { mode: 0o755 })
+      fs.rmSync(envLog)
+      spawnSync(process.execPath, [path.join(REPO_ROOT, 'bin', 'doc-tools.js'), 'generate', 'metrics-docs',
+        '--tag', 'v26.2.7', '--diff', 'v26.1.9', '--skip-pages', '--strict'],
+      { cwd: workDir, encoding: 'utf8', env: { ...process.env, METRICS_STRICT: '1', PATH: `${bin}${path.delimiter}${process.env.PATH}` } })
+      expect(fs.readFileSync(envLog, 'utf8').trim().split('\n')).toEqual(['v26.1.9=0', 'v26.2.7=1'])
     } finally {
       fs.rmSync(workDir, { recursive: true, force: true })
     }
