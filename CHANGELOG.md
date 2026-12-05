@@ -1,5 +1,18 @@
 # Changelog
 
+## [5.70.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.69.0...v5.70.0) (2026-12-05)
+
+
+### Features
+
+* operator flag reference, opflag and opflagval macros, and an operator lint-strings surface ([#559](https://github.com/redpanda-data/docs-extensions-and-macros/issues/559)) ([9719ee9](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9719ee923bcef33493496ff086922095373d14f3))
+* publish the glossary as terms.json and report undefined glossterm targets ([#568](https://github.com/redpanda-data/docs-extensions-and-macros/issues/568)) ([9a7a716](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9a7a7165c3b4ed15ac5e8957d57528ee6b29c45d))
+
+
+### Reusable workflows and CI
+
+* add the Owner Merge caller ([#572](https://github.com/redpanda-data/docs-extensions-and-macros/issues/572)) ([9c63a92](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9c63a929cede6c20e1174d453dbc9d6a3998b33d))
+
 ## [5.69.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.68.1...v5.69.0) (2026-12-04)
 
 
