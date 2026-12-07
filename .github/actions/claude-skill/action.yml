@@ -164,6 +164,16 @@ inputs:
       never print it to the job log.
     required: false
     default: 'false'
+  max_turns:
+    description: >
+      Most turns one attempt may take (claude --max-turns). 50, down from
+      100 on 2026-12-07: ADP's cost analysis of 545 runs (Nov 19 to 26)
+      found the passes that ran 80 to 100 turns cost $7 to $11 each, and a
+      review that needs more than 50 turns is usually retrying refused
+      tools. An attempt that hits the limit stops without a verdict, which
+      the aggregate reports as unavailable, never as a pass.
+    required: false
+    default: '50'
 
 outputs:
   claude_failed:
@@ -871,6 +881,7 @@ runs:
         PROMPT: ${{ inputs.prompt }}
         OUTPUT_DIR: ${{ inputs.output_dir }}
         TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+        MAX_TURNS: ${{ inputs.max_turns }}
         TRACE: ${{ inputs.trace }}
       run: |
         set -u
@@ -915,6 +926,10 @@ runs:
         # belt and braces, not a fix for an observed failure.)
         if [[ "$OUTPUT_DIR" == /* || "$OUTPUT_DIR" == *..* ]]; then
           echo "::error::output_dir must be a relative path inside the workspace (got '$OUTPUT_DIR')"
+          exit 1
+        fi
+        if [[ ! "${MAX_TURNS:-}" =~ ^[1-9][0-9]*$ ]]; then
+          echo "::error::max_turns must be a positive whole number (got '${MAX_TURNS:-}')"
           exit 1
         fi
         ALLOWED="Read,Grep,Glob,Edit(${OUTPUT_DIR%/}/**),Skill,Agent,Task"
@@ -975,7 +990,7 @@ runs:
               --plugin-dir "$PWD/.docs-team-standards-plugin" \
               --output-format stream-json --verbose \
               --allowedTools "$ALLOWED" \
-              --max-turns 100 > "$OUTPUT_DIR/claude-trace.jsonl" || rc=$?
+              --max-turns "$MAX_TURNS" > "$OUTPUT_DIR/claude-trace.jsonl" || rc=$?
             jq -c 'select(.type == "result")' "$OUTPUT_DIR/claude-trace.jsonl" 2>/dev/null \
               | tail -n 1 > "$OUTPUT_DIR/claude-run.json" || true
             return "$rc"
@@ -984,7 +999,7 @@ runs:
             --plugin-dir "$PWD/.docs-team-standards-plugin" \
             --output-format json \
             --allowedTools "$ALLOWED" \
-            --max-turns 100 > "$OUTPUT_DIR/claude-run.json"
+            --max-turns "$MAX_TURNS" > "$OUTPUT_DIR/claude-run.json"
         }
 
         # Logs how the last attempt ended, from the CLI's own record. Only

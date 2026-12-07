@@ -193,6 +193,7 @@ describe('Run skill retry', () => {
     timeout: 'shift; exec "$@"',
     claude: [
       'n=$(( $(cat count 2>/dev/null || echo 0) + 1 )); echo "$n" > count',
+      'echo "$*" >> args',
       'outcome=$(echo "$PLAN" | cut -d" " -f"$n")',
       '[ "$outcome" = killed ] && exit 124',
       // With --output-format stream-json the CLI prints one event per line
@@ -213,6 +214,7 @@ describe('Run skill retry', () => {
       stubs,
       files: { 'out/.keep': '' },
       env: {
+        MAX_TURNS: '50',
         ...extraEnv,
         PLAN: plan,
         OUTPUT_DIR: 'out',
@@ -223,6 +225,22 @@ describe('Run skill retry', () => {
       }
     })
   }
+
+  it('passes the turn limit to every attempt', () => {
+    const r = run('fail verdict', '20', { MAX_TURNS: '50' })
+    expect(r.status).toBe(0)
+    const lines = r.read('args').trim().split('\n')
+    expect(lines).toHaveLength(2)
+    for (const l of lines) expect(l).toMatch(/--max-turns 50(\s|$)/)
+  })
+
+  it('refuses a turn limit that is not a positive whole number', () => {
+    for (const bad of ['', '0', '50 --foo', 'abc']) {
+      const r = run('verdict', '20', { MAX_TURNS: bad })
+      expect(r.status).not.toBe(0)
+      expect(r.exists('count')).toBe(false)
+    }
+  })
 
   it.each([
     ['a verdict on the first attempt', 'verdict', '1', 'false'],
