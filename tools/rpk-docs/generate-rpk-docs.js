@@ -3077,9 +3077,68 @@ function updateNavFile(navFile, commands, resolvedOverrides, topLevelWithSubcomm
  * @param {Object} options - Generation options
  * @returns {Object} Generation result
  */
+/**
+ * Find the standalone binary name a plugin's help text uses for itself:
+ * the word that starts indented command lines in front of the plugin's own
+ * subcommands ("  rpai policy create ...", "  redpanda-connect run ..."),
+ * where a reader runs rpk <plugin>. Derived from the help text, so a new
+ * plugin needs no entry anywhere. Returns null when no word clearly
+ * dominates (fewer than three uses, or not more than twice the next one).
+ * @param {Object} pluginNode - Top-level plugin node of the command tree
+ * @returns {string|null}
+ */
+function derivePluginBinaryName(pluginNode) {
+  const subcommands = new Set((pluginNode.commands || []).map(c => c.name))
+  if (subcommands.size === 0) return null
+  const counts = new Map()
+  const visit = node => {
+    const text = `${node.description || ''}\n${node.examples || ''}`
+    for (const m of text.matchAll(/^[ \t]+(?:\$[ \t]+)?([a-z][\w.-]*)[ \t]+([a-z][\w-]*)/gm)) {
+      if (m[1] !== 'rpk' && subcommands.has(m[2])) counts.set(m[1], (counts.get(m[1]) || 0) + 1)
+    }
+    for (const child of node.commands || []) visit(child)
+  }
+  visit(pluginNode)
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1])
+  if (ranked.length === 0 || ranked[0][1] < 3) return null
+  if (ranked.length > 1 && ranked[0][1] <= 2 * ranked[1][1]) return null
+  return ranked[0][0]
+}
+
+/**
+ * Rewrite each managed plugin's standalone binary name to its rpk command
+ * (rpai -> rpk ai, redpanda-connect -> rpk connect) in the descriptions,
+ * examples, and flag descriptions of that plugin's subtree. A name inside a
+ * path, a dotted or hyphenated name, or a file name is left alone
+ * (~/.rpai, .rpai-skill-*, --rpai-verbose, redpanda-connect.yaml).
+ * @param {Object} tree - Raw command tree (not modified)
+ * @returns {Object} The tree, with rewritten copies of plugin subtrees
+ */
+function rewritePluginBinaryNames(tree) {
+  if (!tree || !Array.isArray(tree.commands)) return tree
+  const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const commands = tree.commands.map(pluginNode => {
+    if (!KNOWN_PLUGINS.includes(pluginNode.name)) return pluginNode
+    const binary = derivePluginBinaryName(pluginNode)
+    if (!binary) return pluginNode
+    const re = new RegExp(`(?<![\\w.~/-])${escape(binary)}(?![\\w-]|\\.\\w)`, 'g')
+    const replacement = `rpk ${pluginNode.name}`
+    const rewrite = text => (typeof text === 'string' ? text.replace(re, replacement) : text)
+    const visit = node => ({
+      ...node,
+      description: rewrite(node.description),
+      ...(node.examples !== undefined && { examples: rewrite(node.examples) }),
+      ...(Array.isArray(node.flags) && { flags: node.flags.map(f => ({ ...f, description: rewrite(f.description) })) }),
+      ...(Array.isArray(node.commands) && { commands: node.commands.map(visit) })
+    })
+    return visit(pluginNode)
+  })
+  return { ...tree, commands }
+}
+
 async function generateRpkDocs(options = {}) {
   const {
-    tree,
+    tree: sourceTree,
     overrides,
     outputDir,
     cloudSecretDir, // Directory for rpk cloud and rpk security secret commands
@@ -3104,6 +3163,11 @@ async function generateRpkDocs(options = {}) {
     // committed pages keep one link form across regenerations.
     docsLinkContext = null
   } = options
+
+  // Plugin help text names the plugin's own binary (rpai, redpanda-connect)
+  // where a reader runs rpk ai or rpk connect. Rewrite it before any
+  // formatting, so block detection sees an rpk command.
+  const tree = rewritePluginBinaryNames(sourceTree)
 
   // Register partials
   const partialsDir = path.join(TEMPLATES_DIR)
@@ -3796,6 +3860,8 @@ module.exports = {
   shouldUsePartialDir,
   updateNavFile,
   KNOWN_PLUGINS,
+  derivePluginBinaryName,
+  rewritePluginBinaryNames,
   ROOT_ONLY_PLUGINS,
   PLUGIN_SHIM_COMMANDS,
   detectProtectedPlugins,

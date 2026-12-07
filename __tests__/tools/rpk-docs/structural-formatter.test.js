@@ -6,7 +6,9 @@
 
 const {
   formatDescription,
-  ensurePeriod
+  ensurePeriod,
+  derivePluginBinaryName,
+  rewritePluginBinaryNames
 } = require('../../../tools/rpk-docs/generate-rpk-docs.js')
 const helpers = require('../../../tools/rpk-docs/helpers')
 
@@ -144,5 +146,43 @@ describe('colon-introduced indented blocks', () => {
   test('leaves aligned field rows to the table converter', () => {
     const raw = 'Retrieve license information:\n\n    Organization:    Organization the license was generated for.\n    Type:            Type of license: free, enterprise, etc.\n    Expires:         Expiration date of the license.\n'
     expect(render(raw)).toContain('|Organization |Organization the license was generated for.')
+  })
+})
+
+describe('plugin binary names', () => {
+  // rpk connect create, and three commands' examples, from raw_tree
+  const connect = {
+    name: 'connect',
+    description: 'A stream processor for mundane tasks',
+    commands: [
+      {
+        name: 'create',
+        description: 'Prints a new Redpanda Connect config to stdout containing specified components\naccording to an expression. The expression must take the form of three\ncomma-separated lists of inputs, processors and outputs, divided by\nforward slashes:\n\n  redpanda-connect create stdin/bloblang,awk/nats\n  redpanda-connect create file,http_server/protobuf/http_client\n\nIf the expression is omitted a default config is created.'
+      },
+      { name: 'run', description: 'Run a config.', examples: '  redpanda-connect run ./config.yaml' },
+      { name: 'lint', description: 'Lint a config. Reads redpanda-connect.yaml by default.', examples: '  redpanda-connect lint ./config.yaml' }
+    ]
+  }
+
+  test('derives the binary name from the plugin help text', () => {
+    expect(derivePluginBinaryName(connect)).toBe('redpanda-connect')
+    expect(derivePluginBinaryName({ name: 'check', commands: [{ name: 'run', description: 'Run checks.' }] })).toBeNull()
+  })
+
+  test('rewrites it to the rpk command, so its block is tagged bash', () => {
+    const tree = rewritePluginBinaryNames({ name: 'rpk', commands: [connect] })
+    const create = tree.commands[0].commands[0]
+    const out = formatDescription(create.description, null)
+    expect(out).toContain('[,bash]\n----\nrpk connect create stdin/bloblang,awk/nats\nrpk connect create file,http_server/protobuf/http_client\n----')
+    expect(out).not.toContain('redpanda-connect')
+    // A file name stays
+    expect(tree.commands[0].commands[2].description).toContain('redpanda-connect.yaml')
+    // The input is not modified
+    expect(connect.commands[0].description).toContain('redpanda-connect create')
+  })
+
+  test('leaves non-plugin commands alone', () => {
+    const tree = { name: 'rpk', commands: [{ name: 'topic', description: 'x', commands: [{ name: 'a', description: '  redpanda-connect a\n  redpanda-connect a\n  redpanda-connect a' }] }] }
+    expect(rewritePluginBinaryNames(tree).commands[0]).toBe(tree.commands[0])
   })
 })
