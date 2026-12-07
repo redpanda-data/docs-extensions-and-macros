@@ -2436,69 +2436,110 @@ function ensurePeriod(desc) {
   const trimmed = desc.trim()
   if (!trimmed) return ''
 
-  // A literal block (....) can hold blank lines. Leave it whole and add
-  // periods only to the text around it.
-  if (/^\.\.\.\.$/m.test(trimmed)) {
-    return trimmed
-      .split(/(^\.\.\.\.\n[\s\S]*?\n\.\.\.\.$)/m)
-      .map((part, i) => (i % 2 ? part : ensurePeriod(part)))
-      .filter(Boolean)
-      .join('\n\n')
+  // Delimited blocks (----, ....) are verbatim and can hold blank lines, so
+  // split them out before splitting the text into paragraphs. Splitting on
+  // blank lines first added a period to, and dropped the indent of, a chunk
+  // inside a listing.
+  const parts = splitDelimitedBlocks(trimmed)
+  // Each piece remembers whether a blank line came before it, so a line
+  // that directly follows a block (endif::[] after a listing) stays there.
+  const out = []
+  parts.forEach((part, idx) => {
+    if (part.block) {
+      out.push({ text: part.text, tight: idx > 0 && !part.gapBefore })
+      return
+    }
+    // A paragraph that runs straight into a block and resumes after it in
+    // lowercase is one sentence ("...the returned root directory in" /
+    // path / "where revision is..."). It needs no period before the block.
+    const next = parts[idx + 1]
+    const after = parts[idx + 2]
+    const continuesAfterBlock = next && next.block && after && !after.block && /^[a-z]/.test(after.text.trim())
+    const paragraphs = part.text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+    paragraphs.forEach((p, n) => {
+      const last = n === paragraphs.length - 1
+      out.push({ text: last && continuesAfterBlock ? p : ensureParagraphPeriod(p), tight: n === 0 && idx > 0 && !part.gapBefore })
+    })
+  })
+  return out.map((o, i) => (i === 0 ? '' : o.tight ? '\n' : '\n\n') + o.text).join('')
+}
+
+// A bulleted list item line (-, *, **). A numbered list still gets a
+// closing period on its last item, as it always has.
+const BULLET_LINE_RE = /^\s*(?:-|\*{1,5})\s+\S/
+
+/**
+ * Add a closing period to one paragraph of prose, if it needs one.
+ * @param {string} p - Paragraph, trimmed
+ * @returns {string}
+ */
+function ensureParagraphPeriod(p) {
+  // Don't modify lines that are clearly code or formatting (start with special chars)
+  // Also skip list items (bullets and numbered lists)
+  if (/^[|=\[\]*\-0-9]/.test(p)) return p
+  // A preprocessor directive (endif::[]) is markup, not a sentence
+  if (/^(?:ifn?def|ifeval|endif)::.*\]$/.test(p.split('\n').pop().trim())) return p
+  // Only the end of the paragraph can need a period. A paragraph that holds
+  // a list keeps its lines as written: a line before a list item, or a line
+  // inside one, is usually a wrapped sentence ("...use 'tiered_v2', and" /
+  // "updates the default..."), and a period there broke it in two.
+  const lines = p.split('\n')
+  if (lines.some((l, i) => i > 0 && BULLET_LINE_RE.test(l))) {
+    const lastItem = lines.reduce((acc, l, i) => (i > 0 && BULLET_LINE_RE.test(l) ? i : acc), -1)
+    // The paragraph ends inside the list (the last item, or a wrapped or
+    // indented continuation of it): list items keep their own punctuation.
+    const tail = lines.slice(lastItem + 1)
+    if (tail.length === 0 || tail.every(l => /^\s/.test(l))) return p
   }
+  // Colons introduce what follows and semicolons separate list items, so
+  // neither gets a period.
+  if (/[.!?:;]$/.test(p)) return p
+  // A paragraph that is only a backticked command is a command reference,
+  // not a sentence.
+  if (/^`[^`]+`$/.test(p)) return p
+  return p + '.'
+}
 
-  // Handle multi-paragraph descriptions - ensure each paragraph ends with punctuation
-  // Split on double newlines (paragraph breaks)
-  const paragraphs = trimmed.split(/\n\s*\n/)
-  const fixedParagraphs = paragraphs.map(p => {
-    const trimmedP = p.trim()
-    if (!trimmedP) return ''
-    // Don't modify code blocks or their delimiters
-    if (trimmedP.startsWith('----') || trimmedP.endsWith('----') || trimmedP.startsWith('[,')) {
-      return trimmedP
-    }
-    // Don't modify lines that are clearly code or formatting (start with special chars)
-    // Also skip list items (bullets and numbered lists)
-    if (/^[|=\[\]*\-0-9]/.test(trimmedP)) {
-      return trimmedP
-    }
-
-    // Check if paragraph contains list items - if so, process line by line
-    if (/\n\s*[-*]\s+/.test(trimmedP)) {
-      const lines = trimmedP.split('\n')
-      const fixedLines = lines.map(line => {
-        const trimmedLine = line.trim()
-        // Skip list items
-        if (/^[-*]\s+/.test(trimmedLine)) {
-          return line
-        }
-        // Skip empty lines
-        if (!trimmedLine) {
-          return line
-        }
-        // For non-list lines, add period if needed
-        if (!/[.!?:;]$/.test(trimmedLine)) {
-          return line + '.'
-        }
-        return line
-      })
-      return fixedLines.join('\n')
-    }
-
-    // Add period if paragraph doesn't end with sentence-ending punctuation
-    // Note: Colons indicate lists/code follow, so don't add period after them
-    // Semicolons in lists also shouldn't get periods
-    if (!/[.!?:;]$/.test(trimmedP)) {
-      // Special case: if the entire paragraph is just a backticked command (starts and ends with `),
-      // don't add a period - it's a command reference, not a sentence
-      if (/^`[^`]+`$/.test(trimmedP)) {
-        return trimmedP
+/**
+ * Split text into prose and delimited blocks. A block is a ---- or ....
+ * delimited listing with an optional attribute line ([,bash], [.no-copy])
+ * right before it, and runs to the matching closing delimiter.
+ * @param {string} text
+ * @returns {Array<{block: boolean, text: string}>}
+ */
+function splitDelimitedBlocks(text) {
+  const lines = text.split('\n')
+  const parts = []
+  let prose = []
+  let gapBefore = false
+  const flush = () => {
+    const leading = prose.length > 0 && prose[0].trim() === ''
+    const t = prose.join('\n').trim()
+    if (t) parts.push({ block: false, text: t, gapBefore: gapBefore || leading })
+    if (t) gapBefore = prose[prose.length - 1].trim() === ''
+    else if (prose.length) gapBefore = true
+    prose = []
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const delim = lines[i].trim()
+    if (delim === '----' || delim === '....') {
+      let close = i + 1
+      while (close < lines.length && lines[close].trim() !== delim) close++
+      if (close < lines.length) {
+        const block = []
+        if (prose.length && /^\[[^\]]*\]$/.test(prose[prose.length - 1].trim())) block.push(prose.pop())
+        flush()
+        block.push(...lines.slice(i, close + 1))
+        parts.push({ block: true, text: block.join('\n'), gapBefore })
+        gapBefore = false
+        i = close
+        continue
       }
-      return trimmedP + '.'
     }
-    return trimmedP
-  }).filter(p => p)
-
-  return fixedParagraphs.join('\n\n')
+    prose.push(lines[i])
+  }
+  flush()
+  return parts
 }
 
 /**
