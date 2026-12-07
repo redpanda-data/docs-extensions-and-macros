@@ -1004,7 +1004,24 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
     // e.g. "  --job-name test --labels ..."
     // e.g. "  rpk cluster info"
     // e.g. "  $ echo 'command'"
-    if (/^[ ]{2,}(--|rpk\s|\$\s)/.test(line) && !isListItemContinuation(lines, i)) {
+    // A "$" is a prompt only when a command follows it: "    $    match the
+    // end of the line" (rpk topic consume's unpack modifiers) is a table row
+    // whose key is "$".
+    // Rows of "<flag>  <lowercase explanation>" are a flag table, not a
+    // command (rpk transform logs: "--since=-1h   reads logs within the last
+    // hour"); leave them to the table converter.
+    const FLAG_ROW = /^[ ]{2,}-\S*(?: \S+)*?[ ]{2,}[a-z(]/
+    const flagTable = (() => {
+      let j = i
+      let rows = 0
+      while (j < lines.length && /^[ ]{2,}\S/.test(lines[j])) {
+        if (/\\\s*$/.test(lines[j])) return false
+        if (FLAG_ROW.test(lines[j])) rows++
+        j++
+      }
+      return rows >= 1 && rows * 2 >= j - i
+    })()
+    if (/^[ ]{2,}(--|rpk\s|\$ \S)/.test(line) && !flagTable && !isListItemContinuation(lines, i)) {
       // Collect all consecutive indented lines that look like command continuation
       // Strip trailing backslashes as we'll add them during join
       // Also strip leading "$ " shell prompt if present
@@ -1012,12 +1029,19 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       // A line that starts with rpk or a prompt is the next command, unless
       // the line before it ends in a backslash. Joining it would publish two
       // examples as one broken command (rpk a \ rpk b).
+      // A run that starts with a flag rather than a command lists separate
+      // flag sets, one per line (rpk security acl's "--operation write,read
+      // --topic [topics]" / "--operation describe,read --group [group.id]"),
+      // so its lines are never joined unless the source continues them.
+      // In a command, a continuation line is joined with a backslash only
+      // when it is flags (it starts with -) or the source line ended in one.
+      const flagSets = /^[ ]{2,}--/.test(line)
       const startsCommand = []
       let continued = /\\\s*$/.test(line)
       let j = i + 1
       while (j < lines.length && /^[ ]{2,}\S/.test(lines[j]) && !/^[ ]{2,}-\s+[A-Z]/.test(lines[j])) {
         // Continue if indented and not a markdown list item (dash followed by capital letter = prose)
-        const newCommand = !continued && /^[ ]{2,}(rpk\s|\$\s)/.test(lines[j])
+        const newCommand = !continued && (flagSets || /^[ ]{2,}(rpk\s|\$\s)/.test(lines[j]) || !/^[ ]{2,}-/.test(lines[j]))
         startsCommand[codeLines.length] = newCommand
         const codeLine = lines[j].trim().replace(/\s*\\$/, '')
         codeLines.push(newCommand ? codeLine.replace(/^\$\s+/, '') : codeLine)

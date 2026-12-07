@@ -206,3 +206,37 @@ describe('short descriptions', () => {
     expect(summary('Retrieve license information:\n\n    Organization:    Organization the license was generated for.\n    Type:            Type of license: free, enterprise, etc.')).toBe('Retrieve license information.')
   })
 })
+
+describe('indented command runs', () => {
+  // rpk transform logs, FILTERING section
+  test('renders flag-and-explanation rows as a table, with no invented backslash', () => {
+    const out = formatDescription('For example,\n\n    --since=-1h   reads logs within the last hour\n    --until=-30m  reads logs prior to 30 minutes ago\n\nThe following command reads logs between noon and 1pm on March 12th:', null)
+    expect(out).not.toContain('\\')
+    expect(out).not.toContain('[,bash]')
+    expect(out).toContain('|`--since=-1h` |reads logs within the last hour')
+  })
+
+  // rpk ai secret update
+  test('keeps a flag list with a slash in its first column a table', () => {
+    const out = formatDescription('Update a secret. Only what you pass changes:\n\n  --value / --value-file   replace the value (omit to keep the stored one)\n  --tag KEY=VALUE          add or overwrite a tag\n  --remove-tag KEY         drop a tag\n', null)
+    expect(out).not.toContain('[,bash]')
+    expect(out).toContain('|`--tag` KEY=VALUE |add or overwrite a tag')
+  })
+
+  // rpk security acl
+  test('keeps separate flag sets on separate lines', () => {
+    const out = formatDescription('invoke it three times with the following:\n\n    --operation write,read,describe --topic [topics]\n    --operation describe,read --group [group.id]\n', null)
+    expect(out).toContain('[,bash]\n----\n--operation write,read,describe --topic [topics]\n--operation describe,read --group [group.id]\n----')
+  })
+
+  // rpk topic consume, unpack modifiers
+  test('reads a $ row as a table key, not a prompt', () => {
+    const out = formatDescription('Modifiers:\n\n    c    any character\n    s    consume the rest of the input as a string\n    $    match the end of the line (append error string if anything remains)\n', null)
+    expect(out).not.toContain('[,bash]')
+    expect(out).toContain('|$ |match the end of the line (append error string if anything remains)')
+  })
+
+  test('still joins a command and its indented flag line', () => {
+    expect(formatDescription('Run:\n\n    rpk topic produce foo\n        --brokers a,b\n', null)).toContain('rpk topic produce foo \\\n--brokers a,b')
+  })
+})
