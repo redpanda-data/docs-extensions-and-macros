@@ -2304,6 +2304,16 @@ function formatDescription(desc, customTransformations = null, options = {}) {
     return '|' + cellContent.replace(/(?<!\\)\{([a-z_][a-z0-9_]*)\}/g, '\\{$1}')
   })
 
+  // A Value/Description table sets its value column in monospace (1m), so
+  // code spans the flag and path passes added inside a value cell nest code
+  // inside code ("|`-t` 2022-02-14:1h", rpk topic analyze). Drop them; the
+  // cell already reads as code. A passthrough span (`+...+`) stays: it
+  // keeps {word} from being read as an attribute.
+  result = result.replace(/^\[cols="1m,1a"\]\n\|===\n[\s\S]*?\n\|===$/gm, table => table.replace(
+    /^\|(.*?) \|(?=\S)/gm,
+    (row, value) => `|${value.replace(/`(?!\+)([^`]+)`/g, '$1')} |`
+  ))
+
   // Remove trailing period after backticked commands on their own line
   // e.g., "`rpk cluster status`." → "`rpk cluster status`"
   // Only consume trailing spaces, not newlines (to preserve paragraph breaks)

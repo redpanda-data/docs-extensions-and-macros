@@ -214,14 +214,14 @@ describe('indented command runs', () => {
     const out = formatDescription('For example,\n\n    --since=-1h   reads logs within the last hour\n    --until=-30m  reads logs prior to 30 minutes ago\n\nThe following command reads logs between noon and 1pm on March 12th:', null)
     expect(out).not.toContain('\\')
     expect(out).not.toContain('[,bash]')
-    expect(out).toContain('|`--since=-1h` |reads logs within the last hour')
+    expect(out).toContain('|--since=-1h |reads logs within the last hour')
   })
 
   // rpk ai secret update
   test('keeps a flag list with a slash in its first column a table', () => {
     const out = formatDescription('Update a secret. Only what you pass changes:\n\n  --value / --value-file   replace the value (omit to keep the stored one)\n  --tag KEY=VALUE          add or overwrite a tag\n  --remove-tag KEY         drop a tag\n', null)
     expect(out).not.toContain('[,bash]')
-    expect(out).toContain('|`--tag` KEY=VALUE |add or overwrite a tag')
+    expect(out).toContain('|--tag KEY=VALUE |add or overwrite a tag')
   })
 
   // rpk security acl
@@ -283,5 +283,15 @@ describe('sample output', () => {
   test('keeps an unindented sample file after Example: as a block', () => {
     const out = render('The file must contain lines of topic/partitions\nseparated by a tab or space. Example:\n\ntopic_a 0\ntopic_a 1\ntopic_b 0')
     expect(out).toContain('Example:\n\n[,text]\n----\ntopic_a 0\ntopic_a 1\ntopic_b 0\n----')
+  })
+})
+
+describe('Value/Description tables', () => {
+  // rpk topic analyze, TIME RANGE section
+  test('does not nest code spans in the monospace value column', () => {
+    const out = formatDescription('For example:\n\n    -t 2022-02-14:1h   consume 1h of time on Valentine\'s Day 2022\n    -t -48h:-24h       consume from 2 days ago to 1 day ago\n    -t -1m:end         consume from 1m ago until now\n', null)
+    expect(out).toContain('|-t 2022-02-14:1h |consume 1h of time')
+    expect(out).toContain('|-t -1m:end |consume from 1m ago until now')
+    expect(out).not.toMatch(/^\|[^|]*`/m)
   })
 })
