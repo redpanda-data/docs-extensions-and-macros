@@ -7,6 +7,7 @@
 const {
   formatDescription,
   ensurePeriod,
+  capToTwoSentences,
   derivePluginBinaryName,
   rewritePluginBinaryNames
 } = require('../../../tools/rpk-docs/generate-rpk-docs.js')
@@ -184,5 +185,24 @@ describe('plugin binary names', () => {
   test('leaves non-plugin commands alone', () => {
     const tree = { name: 'rpk', commands: [{ name: 'topic', description: 'x', commands: [{ name: 'a', description: '  redpanda-connect a\n  redpanda-connect a\n  redpanda-connect a' }] }] }
     expect(rewritePluginBinaryNames(tree).commands[0]).toBe(tree.commands[0])
+  })
+})
+
+describe('short descriptions', () => {
+  const summary = text => ensurePeriod(capToTwoSentences(formatDescription(text, null, { skipTableConversion: true, skipListConversion: true })))
+
+  // rpk redpanda tune
+  test('drops a column-0 list after a lead-in', () => {
+    expect(summary('Sets the OS parameters to tune system performance.\n\nAvailable tuners:\n\n  - all\n  - aio_events')).toBe('Sets the OS parameters to tune system performance.')
+  })
+
+  // rpk cluster storage unmount
+  test('drops an unindented numbered list and its lead-in', () => {
+    expect(summary('Unmount a topic from the Redpanda cluster and secure it in Tiered\nStorage.\n\nThis command performs an operation that:\n1. Rejects all writes to the topic\n2. Flushes data to Tiered Storage')).toBe('Unmount a topic from the Redpanda cluster and secure it in Tiered Storage.')
+  })
+
+  // rpk cluster license info
+  test('ends a lone lead-in as a sentence', () => {
+    expect(summary('Retrieve license information:\n\n    Organization:    Organization the license was generated for.\n    Type:            Type of license: free, enterprise, etc.')).toBe('Retrieve license information.')
   })
 })

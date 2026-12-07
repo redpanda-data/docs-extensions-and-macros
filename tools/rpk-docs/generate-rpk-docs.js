@@ -2709,6 +2709,10 @@ function capToTwoSentences(desc) {
   // Should both become: "Text ending with colon:"
   // The pattern matches: colon, optional whitespace/newlines, then indented content
   cleaned = cleaned.replace(/:\s*\n+[ \t]+.+$/s, ':')
+  // A list after a lead-in ends the summary too, at any indent: by this
+  // point formatDescription has moved "  - x" to "* x" at column 0, and an
+  // unindented "1. Rejects all writes" list never had an indent.
+  cleaned = cleaned.replace(/:[ \t]*\n+[ \t]*(?:-|\*{1,5}|\.{1,5}|\d+[.)])[ \t]+[\s\S]*$/, ':')
 
   // A paragraph break is a sentence boundary even when the paragraph has no
   // terminal punctuation (cobra short descriptions often lack one: "Generate
@@ -2775,10 +2779,20 @@ function capToTwoSentences(desc) {
     backticks.forEach(({ ph, original }) => {
       result = result.replace(ph, original)
     })
-    return result
+    // A lone lead-in ("Retrieve license information:") ends as a sentence
+    return result.replace(/:\s*$/, '.')
   }
 
   let result = sentences.slice(0, 2).join('')
+  // A summary that ends on a lead-in ("This command performs an operation
+  // that:") promises content the summary does not have. Keep the sentence
+  // before it, or end the lead-in itself as a sentence.
+  if (/:\s*$/.test(result)) {
+    const first = sentences[0]
+    result = sentences.length > 1 && /[.!?]\s*$/.test(first) && !/:\s*$/.test(first)
+      ? first
+      : result.replace(/:\s*$/, '.')
+  }
 
   // Restore decimal points
   result = result.replace(/__DECIMAL__/g, '.')

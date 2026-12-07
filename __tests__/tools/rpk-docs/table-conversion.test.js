@@ -277,7 +277,8 @@ type pluginHelp struct {
       const result = capToTwoSentences(input)
 
       // Should only include the intro sentence, not the table data
-      expect(result).toBe('Retrieve license information:')
+      // A lone lead-in ends as a sentence: the summary has no list to introduce
+      expect(result).toBe('Retrieve license information.')
       expect(result).not.toContain('Organization')
       expect(result).not.toContain('Type')
     })
