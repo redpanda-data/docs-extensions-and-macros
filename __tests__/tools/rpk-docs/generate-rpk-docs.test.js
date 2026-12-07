@@ -11,7 +11,6 @@ const {
   formatDescription,
   parseDescriptionSections,
   flattenCommands,
-  deepMerge,
   ensurePeriod,
   convertIndentedCodeBlocksToAsciiDoc,
   shouldExcludeCommand,
@@ -27,116 +26,48 @@ const {
 
 describe('rpk Docs Generation', () => {
   describe('resolveReferences', () => {
-    test('resolves $ref to definitions', () => {
+    test('resolves a $ref in place', () => {
       const overrides = {
         definitions: {
-          'common-flags': {
-            verbose: { description: 'Enable verbose output' }
-          }
+          'tls-cert': { description: 'Path to the client certificate.' }
         },
         commands: {
-          'rpk topic': {
-            flags: {},
-            $refs: ['#/definitions/common-flags']
+          'rpk topic create': {
+            flags: { 'tls-cert': { $ref: '#/definitions/tls-cert' } }
           }
         }
       }
 
-      // Pass overrides twice - second arg is the root for resolving refs
       const resolved = resolveReferences(overrides, overrides)
-      expect(resolved.commands['rpk topic'].verbose.description)
-        .toBe('Enable verbose output')
+      expect(resolved.commands['rpk topic create'].flags['tls-cert'].description)
+        .toBe('Path to the client certificate.')
     })
 
-    test('merges multiple $refs', () => {
+    // A command-level $refs never applied flag text: it merged the
+    // definition at the top level of the command entry, which nothing
+    // reads. The rpk-overrides.json shape that used it (rpk topic create
+    // with common-kafka-flags) now resolves to the same entry, unmerged.
+    test('leaves a command-level $refs unmerged', () => {
       const overrides = {
         definitions: {
-          'tls-flags': {
-            'tls-enabled': { description: 'Enable TLS' }
-          },
-          'kafka-flags': {
-            brokers: { description: 'Broker list' }
-          }
+          'common-kafka-flags': { brokers: { description: 'Comma-separated list of broker addresses.' } }
         },
         commands: {
-          'rpk topic': {
-            flags: {},
-            $refs: ['#/definitions/tls-flags', '#/definitions/kafka-flags']
+          'rpk topic create': {
+            $refs: ['#/definitions/common-kafka-flags'],
+            flags: { partitions: { description: 'Number of partitions.' } }
           }
         }
       }
 
       const resolved = resolveReferences(overrides, overrides)
-      expect(resolved.commands['rpk topic']['tls-enabled'].description)
-        .toBe('Enable TLS')
-      expect(resolved.commands['rpk topic'].brokers.description)
-        .toBe('Broker list')
-    })
-
-    test('preserves existing flags when merging refs', () => {
-      const overrides = {
-        definitions: {
-          'common-flags': {
-            verbose: { description: 'From definition' }
-          }
-        },
-        commands: {
-          'rpk topic': {
-            flags: {
-              partitions: { description: 'Number of partitions' }
-            },
-            $refs: ['#/definitions/common-flags']
-          }
-        }
-      }
-
-      const resolved = resolveReferences(overrides, overrides)
-      expect(resolved.commands['rpk topic'].flags.partitions.description)
-        .toBe('Number of partitions')
-      expect(resolved.commands['rpk topic'].verbose.description)
-        .toBe('From definition')
-    })
-
-    test('handles missing definitions gracefully', () => {
-      const overrides = {
-        definitions: {},
-        commands: {
-          'rpk topic': {
-            flags: {},
-            $refs: ['#/definitions/nonexistent']
-          }
-        }
-      }
-
-      // Should not throw
-      const resolved = resolveReferences(overrides, overrides)
-      expect(resolved.commands['rpk topic'].flags).toEqual({})
+      expect(resolved.commands['rpk topic create'].brokers).toBeUndefined()
+      expect(resolved.commands['rpk topic create'].flags).toEqual({ partitions: { description: 'Number of partitions.' } })
     })
 
     test('handles empty overrides', () => {
       const resolved = resolveReferences({}, {})
       expect(resolved).toEqual({})
-    })
-  })
-
-  describe('deepMerge', () => {
-    test('merges nested objects', () => {
-      const target = { a: { b: 1 }, c: 2 }
-      const source = { a: { d: 3 }, e: 4 }
-      const result = deepMerge(target, source)
-      expect(result).toEqual({ a: { b: 1, d: 3 }, c: 2, e: 4 })
-    })
-
-    test('merges arrays by name', () => {
-      const target = { items: [{ name: 'foo', value: 1 }] }
-      const source = { items: [{ name: 'foo', value: 2 }] }
-      const result = deepMerge(target, source)
-      expect(result.items[0].value).toBe(2)
-    })
-
-    test('handles null source', () => {
-      const target = { a: 1 }
-      expect(deepMerge(target, null)).toEqual({ a: 1 })
     })
   })
 

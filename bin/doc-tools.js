@@ -3160,7 +3160,9 @@ validation
           process.exit(1)
         }
         const treeData = JSON.parse(fs.readFileSync(treePath, 'utf8'))
-        commandTree = treeData.tree || treeData
+        // raw_tree is the help as rpk prints it. tree has overrides applied
+        // (excluded flags removed), so flag and redundancy checks need raw_tree.
+        commandTree = treeData.raw_tree || treeData.tree || treeData
       }
 
       console.log(`Validating: ${overridesPath}`)
