@@ -10,6 +10,7 @@ module.exports.register = function ({ config }) {
   const FetchHelmChartIndex = require('./fetch-helm-chart-index');
   const GetLatestConnectVersion = require('./get-latest-connect');
   const { latestStablePerLine, releaseLineOf, isOlderReleaseLine } = require('./release-lines');
+  const isPastEol = require('../util/is-past-eol');
   const logger = this.getLogger('set-latest-version-extension');
 
   const { getGitHubApiToken } = require('../../cli-utils/github-token');
@@ -68,7 +69,7 @@ module.exports.register = function ({ config }) {
         GetLatestDockerTag(dockerNamespace, 'redpanda-operator', logger, { maxPages: 3 }),
         GetLatestConnectVersion(github, owner, 'connect', logger),
         // Published chart versions from the public Helm repository. The
-        // chart source lives in redpanda-operator, which is private, so
+        // chart source lives in operator-enterprise, which is private, so
         // without this the chart lookups need a token that can read it.
         FetchHelmChartIndex({ logger }),
       ]);
@@ -82,7 +83,7 @@ module.exports.register = function ({ config }) {
           const helmChartVersions = await GetLatestHelmChartVersionFromOperator(
             github,
             owner,
-            'redpanda-operator',
+            'operator-enterprise',
             latestOperatorResult.value?.latestStableRelease,
             latestOperatorResult.value?.latestBetaRelease,
             logger,
@@ -133,7 +134,7 @@ module.exports.register = function ({ config }) {
       await Promise.all([...lineVersions].map(async ([line, resolved]) => {
         if (!resolved.operator) return;
         try {
-          const chart = await GetLatestHelmChartVersionFromOperator(github, owner, 'redpanda-operator', resolved.operator, null, logger, { chartVersions });
+          const chart = await GetLatestHelmChartVersionFromOperator(github, owner, 'operator-enterprise', resolved.operator, null, logger, { chartVersions });
           resolved.helmChart = chart?.latestStableRelease || null;
         } catch (error) {
           logger.warn(`Helm chart lookup for the ${line} line failed: ${error.message || error}`);
@@ -162,7 +163,11 @@ module.exports.register = function ({ config }) {
             const keepOrNewest = (key, newest, what) => {
               const own = asciidoc.attributes[key];
               if (own) {
-                logger.warn(`No ${what} release found for the ${line} line, so ${name} ${version} keeps ${key} from its antora.yml (${own}).`);
+                // A line past its end of life gets no more releases and its
+                // docs are frozen, so keeping the antora.yml value is the
+                // expected outcome there, not a problem to fix.
+                const log = isPastEol(asciidoc.attributes) ? logger.info : logger.warn;
+                log.call(logger, `No ${what} release found for the ${line} line, so ${name} ${version} keeps ${key} from its antora.yml (${own}).`);
                 return own;
               }
               logger.warn(`No ${what} release found for the ${line} line and its antora.yml sets no ${key}, so ${name} ${version} uses the newest release (${newest || 'unknown'}).`);
