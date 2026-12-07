@@ -1747,6 +1747,56 @@ function replaceOutsideCodeSpans(text, regex, replacement) {
   })
 }
 
+// One item of an enumeration: a code span, a protected inline-code
+// placeholder, or a single lowercase word.
+const ENUM_ITEM = '(?:`[^`\\s]+`|__INLINE_CODE_\\d+__|[a-z][a-z0-9_-]*)'
+const ENUM_SEP = '(?:,[ \\t]+(?:(?:or|and)[ \\t]+)?|[ \\t]+(?:or|and)[ \\t]+)'
+const ENUM_RUN_RE = new RegExp(`(?<![\\w\`.-])${ENUM_ITEM}(?:${ENUM_SEP}${ENUM_ITEM}){2,}(?![\\w\`-]|\\.\\w)`, 'g')
+const ENUM_BULLET_RE = new RegExp(`^(\\*{1,5} )(${ENUM_ITEM})(\\.?)$`)
+
+/**
+ * Wrap every bare word of an enumeration when another of its items is a
+ * code span that holds a snake_case name. An enumeration is three or more
+ * single-word items joined by commas (with an optional "or" or "and"
+ * before the last), or a run of three or more bullets that are one word
+ * each. A list with no snake_case code item is left as written.
+ * @param {string} text
+ * @param {function(string): boolean} isIdentifierCode - Whether a code item
+ *   (a span or a placeholder) holds a snake_case name
+ * @returns {string}
+ */
+function wrapWholeEnumerations(text, isIdentifierCode) {
+  const isCode = item => item.startsWith('`') || item.startsWith('__INLINE_CODE_')
+  const wrap = items => items.some(it => isCode(it) && isIdentifierCode(it)) && items.some(it => !isCode(it))
+  const out = text.replace(ENUM_RUN_RE, (run, offset, whole) => {
+    const parts = run.split(new RegExp(`(${ENUM_SEP})`))
+    const items = parts.filter((_, k) => k % 2 === 0)
+    // "or" or "and" at a line end is a separator the next line completes
+    if (items.some(it => it === 'or' || it === 'and')) return run
+    // A capitalized word before the first item makes it part of a noun
+    // phrase ("Display name, description, tags, `idle_timeout`").
+    if (/[A-Z][a-z]*[ \t]+$/.test(whole.slice(Math.max(0, offset - 30), offset))) return run
+    if (!wrap(items)) return run
+    return parts.map((part, k) => (k % 2 === 0 && !isCode(part) ? `\`${part}\`` : part)).join('')
+  })
+  const lines = out.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    let j = i
+    while (j < lines.length && ENUM_BULLET_RE.test(lines[j])) j++
+    if (j - i >= 3) {
+      const matches = lines.slice(i, j).map(l => l.match(ENUM_BULLET_RE))
+      if (wrap(matches.map(m => m[2]))) {
+        for (let k = i; k < j; k++) {
+          const [, marker, item, dot] = matches[k - i]
+          if (!isCode(item)) lines[k] = `${marker}\`${item}\`${dot}`
+        }
+      }
+    }
+    if (j > i) i = j - 1
+  }
+  return lines.join('\n')
+}
+
 /**
  * Format description by adding backticks around flags and code
  * @param {string} desc - Description text
@@ -2216,6 +2266,13 @@ function formatDescription(desc, customTransformations = null, options = {}) {
   // lint rule missing-inline-code, which is why the rpk and connect
   // surfaces declare these kinds in convention.auto_inline_code.
   result = formatInlineCode(result, { kinds: ['identifier', 'path'] })
+
+  // The identifier pass wraps the snake_case items of an enumeration and
+  // leaves the one-word items bare ("one of disabled, `write_only`,
+  // `read_only`, full, `read_replica`"; rpk redpanda tune's "* clocksource"
+  // between "* `aio_events`" and "* `disk_irq`"). Items of one list are one
+  // kind of value: set all of them as code.
+  result = wrapWholeEnumerations(result, code => /_/.test(code.replace(/__INLINE_CODE_(\d+)__/g, (m, n) => inlineCode[n] || '')))
 
   // Add backticks around standalone "rpk" (at end of phrase, before punctuation)
   // Also exclude rpk inside paths (preceded by /) and inside a dotted name

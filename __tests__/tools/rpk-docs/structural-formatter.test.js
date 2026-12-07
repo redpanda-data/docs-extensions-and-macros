@@ -295,3 +295,31 @@ describe('Value/Description tables', () => {
     expect(out).not.toMatch(/^\|[^|]*`/m)
   })
 })
+
+describe('enumerations', () => {
+  // rpk topic storage describe
+  test('sets every item of a comma list as code when one is a snake_case name', () => {
+    expect(formatDescription('storage mode (one of disabled, write_only, read_only, full, read_replica)', null))
+      .toBe('storage mode (one of `disabled`, `write_only`, `read_only`, `full`, `read_replica`)')
+  })
+
+  // rpk redpanda tune
+  test('sets every item of a one-word bullet list as code', () => {
+    const out = formatDescription('Available tuners:\n\n  - all.\n  - aio_events\n  - clocksource\n  - disk_irq\n  - fstrim', null)
+    expect(out).toContain('* `all`.\n* `aio_events`\n* `clocksource`\n* `disk_irq`\n* `fstrim`')
+  })
+
+  test('leaves a list with no snake_case name alone', () => {
+    expect(formatDescription('Supported values: red, green, or blue', null)).toBe('Supported values: red, green, or blue')
+  })
+
+  // rpk ai sandbox exec: "and" ends the line
+  test('does not take a separator at a line end for an item', () => {
+    expect(formatDescription('Requires Sandbox.create_process, Sandbox.stream_process_output, and\nSandbox.kill.', null)).not.toContain('`and`')
+  })
+
+  // rpk ai session update: "Display name" is a noun phrase
+  test('leaves an item that a capitalized word modifies', () => {
+    expect(formatDescription('Display name, description, tags, idle_timeout and at_rest_retention change', null)).toContain('Display name, description, tags, `idle_timeout`')
+  })
+})
