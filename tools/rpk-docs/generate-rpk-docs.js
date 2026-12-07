@@ -849,6 +849,25 @@ function isListItemContinuation(lines, i) {
 }
 
 /**
+ * Whether an indented block is paragraphs of prose rather than a sample:
+ * every blank-separated chunk starts with a capitalized word, ends with a
+ * period, and has no code punctuation (braces, angle brackets, semicolons
+ * at a line end, assignments, or a prompt).
+ * @param {string[]} blockLines - The block, with its indentation
+ * @returns {boolean}
+ */
+function isIndentedProse(blockLines) {
+  const chunks = blockLines.join('\n').split(/\n\s*\n/).map(c => c.trim()).filter(Boolean)
+  if (chunks.length === 0) return false
+  return chunks.every(chunk =>
+    /^[A-Z][A-Za-z_]+[\s,:]/.test(chunk) &&
+    /\.$/.test(chunk) &&
+    chunk.split(/\s+/).length >= 5 &&
+    !/[{}<>]|;\s*$|^\s*\$\s|\s=\s/m.test(chunk)
+  )
+}
+
+/**
  * Convert indented code examples and YAML/config blocks to protected placeholders
  * Detects patterns like:
  *   --flag value --other "arg"    (command examples)
@@ -955,10 +974,22 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       // up in columns too (rpk plugin's pluginHelp), and the table converter
       // skips any text with a type declaration, so it would end up as prose.
       const goDecl = /^\s*(?:type\s+\w+\s+(?:struct|interface)|func\b.*)\s*\{\s*$/.test(blockLines[0])
+      const indent = Math.min(...blockLines.filter(l => l.trim() !== '').map(l => l.search(/\S/)))
+      // Indented paragraphs of sentences are prose that the help text sets
+      // off by indenting (rpk redpanda start's environment variables), not
+      // a sample: dedent them and let the prose passes format them.
+      if (!goDecl && alignedLines < 2 && isIndentedProse(blockLines)) {
+        result.push(...blockLines.map(l => l.slice(indent)))
+        i = j
+        continue
+      }
       if (alignedLines < 2 || goDecl) {
-        const indent = Math.min(...blockLines.filter(l => l.trim() !== '').map(l => l.search(/\S/)))
         const dedented = blockLines.map(l => l.slice(indent)).join('\n')
-        const codeBlock = `\n[,${goDecl ? 'go' : 'text'}]\n----\n${dedented}\n----\n`
+        // A shell command (source ..., command -v ...) is bash, like the
+        // rpk commands the branch below handles.
+        const shell = blockLines.every(l => l.trim() === '' || INDENTED_COMMAND_RE.test(l))
+        const language = goDecl ? 'go' : shell ? 'bash' : 'text'
+        const codeBlock = `\n[,${language}]\n----\n${dedented}\n----\n`
         const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
         codeBlockStore.push(codeBlock)
         result.push('')

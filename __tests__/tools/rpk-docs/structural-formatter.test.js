@@ -121,3 +121,28 @@ describe('lists', () => {
     expect(render('The default is\n2. Set it higher\n3. if needed')).not.toContain('\n. ')
   })
 })
+
+describe('colon-introduced indented blocks', () => {
+  // rpk redpanda start
+  test('dedents indented paragraphs of prose instead of making a [,text] block', () => {
+    const raw = 'The seed and address variables below also override a --set value for the same\nfield:\n\n  REDPANDA_SEEDS: comma-separated seed servers (--seeds).\n\n  Listener addresses (--kafka-addr, --pandaproxy-addr,\n  --schema-registry-addr, --rpc-addr): REDPANDA_KAFKA_ADDRESS,\n  REDPANDA_PANDAPROXY_ADDRESS, REDPANDA_SCHEMA_REGISTRY_ADDRESS and\n  REDPANDA_RPC_ADDRESS.\n\nRedpanda itself reads REDPANDA_PROTECTED_MODE.'
+    const out = render(raw)
+    expect(out).not.toContain('[,text]')
+    expect(out).toContain('\n\nREDPANDA_SEEDS: comma-separated seed servers (`--seeds`).\n\nListener addresses (`--kafka-addr`')
+  })
+
+  // rpk generate shell-completion
+  test('tags an indented shell command as bash', () => {
+    const raw = 'you likely need to add the following line to your ~/.bashrc:\n\n  source /usr/share/bash-completion/bash_completion\n\nTo ensure autocompletion of rpk exists in all shell sessions, add the following\nto your ~/.bashrc:\n\n  command -v rpk >/dev/null && . <(rpk generate shell-completion bash)\n'
+    const out = render(raw)
+    expect(out).not.toContain('[,text]')
+    expect(out).toContain('[,bash]\n----\nsource /usr/share/bash-completion/bash_completion\n----')
+    expect(out).toContain('[,bash]\n----\ncommand -v rpk >/dev/null && . <(rpk generate shell-completion bash)\n----')
+  })
+
+  // rpk cluster license info: aligned fields stay a table
+  test('leaves aligned field rows to the table converter', () => {
+    const raw = 'Retrieve license information:\n\n    Organization:    Organization the license was generated for.\n    Type:            Type of license: free, enterprise, etc.\n    Expires:         Expiration date of the license.\n'
+    expect(render(raw)).toContain('|Organization |Organization the license was generated for.')
+  })
+})
