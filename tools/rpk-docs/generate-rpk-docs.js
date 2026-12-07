@@ -840,6 +840,11 @@ function isListItemContinuation(lines, i) {
   return false
 }
 
+// The "$ " shell prompt the code-block conversion strips from a command
+// line. check-output.js uses the same expression, so it accepts a dropped
+// prompt only where this conversion would have dropped one.
+const SHELL_PROMPT = /^\$\s+/
+
 /**
  * Convert indented code examples and YAML/config blocks to protected placeholders
  * Detects patterns like:
@@ -868,7 +873,7 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
     // block plus a no-copy output block so the output's =-underlined titles
     // and aligned columns are never parsed as prose or headings.
     if (/^\$\s/.test(line)) {
-      const command = line.replace(/^\$\s+/, '')
+      const command = line.replace(SHELL_PROMPT, '')
       let j = i + 1
       const outputLines = []
       while (j < lines.length && lines[j].trim() !== '' && !/^\$\s/.test(lines[j])) {
@@ -941,7 +946,7 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       // Collect all consecutive indented lines that look like command continuation
       // Strip trailing backslashes as we'll add them during join
       // Also strip leading "$ " shell prompt if present
-      const codeLines = [line.trim().replace(/^\$\s+/, '').replace(/\s*\\$/, '')]
+      const codeLines = [line.trim().replace(SHELL_PROMPT, '').replace(/\s*\\$/, '')]
       // A line that starts with rpk or a prompt is the next command, unless
       // the line before it ends in a backslash. Joining it would publish two
       // examples as one broken command (rpk a \ rpk b).
@@ -953,7 +958,7 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
         const newCommand = !continued && /^[ ]{2,}(rpk\s|\$\s)/.test(lines[j])
         startsCommand[codeLines.length] = newCommand
         const codeLine = lines[j].trim().replace(/\s*\\$/, '')
-        codeLines.push(newCommand ? codeLine.replace(/^\$\s+/, '') : codeLine)
+        codeLines.push(newCommand ? codeLine.replace(SHELL_PROMPT, '') : codeLine)
         continued = /\\\s*$/.test(lines[j])
         j++
       }
@@ -1446,6 +1451,18 @@ function convertIndentedTablesToAsciiDoc(text, options = {}) {
   return result.join('\n')
 }
 
+// Optional observer for textTransformations rules: check-output.js sets it to
+// learn which replacement rules ever change the text they run on, so it can
+// report rules with no effect on a snapshot. Null in normal runs.
+let ruleObserver = null
+function observeTextTransformationRules(observer) {
+  ruleObserver = observer || null
+}
+function noteRule(rule, before, after) {
+  if (ruleObserver && before !== after) ruleObserver(rule)
+  return after
+}
+
 /**
  * Apply only the text replacements from textTransformations to a raw string.
  * Used for examples content where we want string substitutions (e.g. rpai → rpk ai)
@@ -1463,7 +1480,7 @@ function applyTextTransformations(text, customTransformations, options = {}) {
     if (options.code && !rule.applyToCode) continue
     try {
       const flags = rule.flags || 'g'
-      result = result.replace(new RegExp(rule.pattern, flags), rule.replacement)
+      result = noteRule(rule, result, result.replace(new RegExp(rule.pattern, flags), rule.replacement))
     } catch (err) {
       console.warn(`⚠ Invalid replacement pattern: ${rule.pattern}`)
     }
@@ -1589,7 +1606,7 @@ function formatDescription(desc, customTransformations = null, options = {}) {
       try {
         const flags = rule.flags || 'g'
         const regex = new RegExp(rule.pattern, flags)
-        preProcessed = preProcessed.replace(regex, rule.replacement)
+        preProcessed = noteRule(rule, preProcessed, preProcessed.replace(regex, rule.replacement))
       } catch (err) {
         console.warn(`⚠ Invalid merge pattern: ${rule.pattern}`)
         if (rule.description) console.warn(`  Description: ${rule.description}`)
@@ -1683,7 +1700,7 @@ function formatDescription(desc, customTransformations = null, options = {}) {
       try {
         const flags = rule.flags || 'g'
         const regex = new RegExp(rule.pattern, flags)
-        preProcessed = replaceOutsideCodeSpans(preProcessed, regex, rule.replacement)
+        preProcessed = noteRule(rule, preProcessed, replaceOutsideCodeSpans(preProcessed, regex, rule.replacement))
       } catch (err) {
         console.warn(`⚠ Invalid replacement pattern: ${rule.pattern}`)
         if (rule.description) console.warn(`  Description: ${rule.description}`)
@@ -3645,5 +3662,7 @@ module.exports = {
   filterExamples,
   formatExamples,
   applyTextTransformationsToExamples,
-  registerKnownCommandPaths
+  registerKnownCommandPaths,
+  observeTextTransformationRules,
+  SHELL_PROMPT
 }
