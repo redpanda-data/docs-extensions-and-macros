@@ -41,6 +41,7 @@ display help for command
 * `check-dispatch-graph` - Check the repository_dispatch graph between engineering and docs repos: senders without listeners, listeners without senders, never-fired senders, failing receivers (exit 0 clean, 1 findings, 2 could not run)
 * `lint-strings` - Lint user-facing doc strings embedded in engineering source code (properties, metrics, ...)
 * `detect-enterprise-gating` - Find enterprise gating changes (license_required_feature values, config::enterprise<> wrappers and restricted values) in a core diff and print them as a doc-impact report
+* `detect-install-pack-changes` - Find user-visible Redpanda Cloud install-pack changes (customer-managed and read-only properties, release lines, Redpanda versions) in a cloudv2 diff and print them as a doc-impact report
 * `declared-changes` - Read the user-facing change a PR description declares (UX Changes, User impact and why, and non-bug-fix Release Notes) and print it as JSON
 * `build-review` - Build the doc-strings PR review (one comment per issue) from the review model's findings.json
 * `doc-impact-recording` - Extract the docs MCP calls from a Claude Code transcript into a doc-impact eval recording
@@ -660,7 +661,7 @@ doc-tools lint-strings [options]
 Path to an existing engineering checkout (for example, a local redpanda clone). Nothing is cloned. Required unless --list-rules is set.
 
 `--surface <list>`::
-Comma-separated surfaces to lint (default: all registered). Registered: properties, metrics, rpk, helm, crd, connect, api
+Comma-separated surfaces to lint (default: all registered). Registered: properties, metrics, rpk, helm, crd, connect, api, operator
 
 `--diff <base>`::
 Declaration-anchored diff mode: lint only declarations whose full span intersects lines changed in <base>...HEAD, and report a finding a rule can place on a source line only when that line changed
@@ -968,6 +969,11 @@ The tier decides where the doc-strings PR review puts a finding: `wrong` and `un
 |Code value or field name in prose without inline code
 |Without inline code, a property name, flag or path reads as ordinary prose, so readers cannot tell it is a value to type exactly. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
 
+|`cli-backtick`
+|error
+|CLI help text contains no backticks
+|CLI help text is printed in the terminal, not rendered. pflag (rpk, the Redpanda Operator) and urfave/cli (Redpanda Connect) take the first backtick span of a flag usage string as the flag's value placeholder: --help prints that text after the flag name and drops the backticks, so a bool flag can show as "--metrics-secure false", a value the flag does not take. Command help prints backticks literally. Write code values bare: the docs generators put flags, snake_case names, paths and URLs in inline code. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#rpk-commands-and-flags-transformed[Standard]
+
 |`rpk-short-multiline`
 |warning
 |unclear
@@ -1241,6 +1247,11 @@ The tier decides where the doc-strings PR review puts a finding: `wrong` and `un
 |xref:/glossterm:/config_ref: macro with unbalanced brackets
 |A macro with unbalanced brackets does not resolve, so the page shows the raw macro text instead of a link. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
 
+|`cli-backtick`
+|error
+|CLI help text contains no backticks
+|CLI help text is printed in the terminal, not rendered. pflag (rpk, the Redpanda Operator) and urfave/cli (Redpanda Connect) take the first backtick span of a flag usage string as the flag's value placeholder: --help prints that text after the flag name and drops the backticks, so a bool flag can show as "--metrics-secure false", a value the flag does not take. Command help prints backticks literally. Write code values bare: the docs generators put flags, snake_case names, paths and URLs in inline code. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#rpk-commands-and-flags-transformed[Standard]
+
 |`missing-field-description`
 |warning
 |unclear
@@ -1388,6 +1399,83 @@ The tier decides where the doc-strings PR review puts a finding: `wrong` and `un
 
 |===
 
+.operator
+[cols="2,1,3,4",options="header"]
+|===
+|Rule |Severity |Checks |Why
+
+|`empty-description`
+|error
+|Declaration ships with no doc string at all
+|A declaration with no string publishes as a blank entry, so readers get a name and nothing about what it does. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#reviewing-a-diff-that-touches-these-strings[Standard]
+
+|`starts-lowercase`
+|warning
+|Description starts with a lowercase letter
+|Published strings are sentences in sentence case, so one that opens in lowercase reads as a fragment or a typo on the page. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|`name-echo`
+|warning
+|Description merely restates the declared name (tautology)
+|A description that only restates the name tells readers nothing they could not already read from the name. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|`unexpanded-jargon`
+|warning
+|Internal jargon that ships to users unexpanded
+|Internal terms such as NTP, seastar or nullopt mean nothing to the operators who read the reference page. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|`em-dash`
+|warning
+|Em dash in prose that ships to docs.redpanda.com
+|The docs style avoids em dashes, and this string is published as written, so a fix made in the generated page is undone at the next regeneration. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/style-guide.md#formatting-conventions[Standard]
+
+|`latin-abbreviation`
+|warning
+|Latin abbreviation instead of plain English
+|The docs word list replaces e.g. and i.e. with plain English, and this string is published as written, so the abbreviation reaches the page. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/terminology.md#do-not-use-word-list[Standard]
+
+|`long-sentence`
+|warning
+|Sentence longer than 30 words
+|A sentence this long usually carries more than one idea, so readers have to read it twice to follow it. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|`unbalanced-backticks`
+|error
+|Odd number of backticks ships broken markup
+|An odd number of backticks leaves an inline code span open, so the rest of the string renders as broken monospace. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|`missing-inline-code`
+|warning
+|Code value or field name in prose without inline code
+|Without inline code, a property name, flag or path reads as ordinary prose, so readers cannot tell it is a value to type exactly. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|`cli-backtick`
+|error
+|CLI help text contains no backticks
+|CLI help text is printed in the terminal, not rendered. pflag (rpk, the Redpanda Operator) and urfave/cli (Redpanda Connect) take the first backtick span of a flag usage string as the flag's value placeholder: --help prints that text after the flag name and drops the backticks, so a bool flag can show as "--metrics-secure false", a value the flag does not take. Command help prints backticks literally. Write code values bare: the docs generators put flags, snake_case names, paths and URLs in inline code. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#rpk-commands-and-flags-transformed[Standard]
+
+|`operator-terminal-period`
+|warning
+|Flag usage strings do not end with a period
+|Cobra prints the usage string in --help next to the flag and its default, where a closing period reads as clutter. The reference page renders the string as a paragraph and adds the period itself, so the source string never needs one. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#rpk-commands-and-flags-transformed[Standard]
+
+|`operator-restated-default`
+|warning
+|Flag usage restates the default the reference page already renders
+|The operator flags reference renders each default from the flag itself, so a default written into the usage string duplicates it and goes stale when the default changes. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|`operator-unmarked-deprecation`
+|info
+|Flag usage says the flag is deprecated, but the flag is not marked deprecated
+|Only flags registered with MarkDeprecated are listed as deprecated on the reference page and warn when used, so a flag that is deprecated in prose only looks current to readers. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|`operator-deprecation-no-alternative`
+|info
+|Deprecation message does not say what to do instead
+|Readers who hit a deprecated flag need to know what replaces it or that they can remove it, and the deprecation message is the only place both the CLI warning and the reference page take that from. https://github.com/redpanda-data/docs-team-standards/blob/main/resources/writing-style/embedded-reference-strings.md#the-quality-bar[Standard]
+
+|===
+
 == detect-enterprise-gating
 
 Find enterprise gating changes in a Redpanda core diff that no doc string announces: a value added to or removed from license_required_feature in src/v/features/enterprise_features.h, a property wrapped in or unwrapped from config::enterprise<> in src/v/config/configuration.h, or a changed restricted value of an enterprise<> property in src/v/config/configuration.cc. Prints them as a doc-impact report, the JSON the doc-strings review dispatches to the docs team's Jira router, so a licensing change reaches a DOC ticket even when the review has no doc string to look at.
@@ -1421,6 +1509,44 @@ display help for command
 [,bash]
 ----
 npx doc-tools detect-enterprise-gating --repo . --diff origin/dev
+----
+
+== detect-install-pack-changes
+
+Find the changes to Redpanda Cloud install packs (cloudv2 install-pack/<major>.<minor>.yml) that Cloud users see: a property added to or removed from what they can set or read, a new release line, or a Redpanda or Redpanda SQL minor version change. Prints them as a doc-impact report. Feature flag and config profile changes are written to --notes-output for the review's model to judge, not reported.
+
+*Usage:*
+
+[,bash]
+----
+doc-tools detect-install-pack-changes [options]
+----
+
+*Options:*
+
+`--repo <path>`::
+Path to a cloudv2 checkout. Nothing is cloned.
+
+`--diff <base>`::
+Base ref: changes in <base>...HEAD are inspected
+
+`--format <format>`::
+Output format: json or human (default: "json")
+
+`--exclude <file>`::
+File of already-dispatched findings, one "name change_kind" per line, to leave out of the report
+
+`--notes-output <file>`::
+Write feature flag and config profile changes here, one line each, for the model
+
+`-h, --help`::
+display help for command
+
+*Examples:*
+
+[,bash]
+----
+npx doc-tools detect-install-pack-changes --repo . --diff origin/main
 ----
 
 == declared-changes
@@ -1736,7 +1862,7 @@ npx doc-tools check-build-log build.ndjson --blocking-sources redpanda-data/rp-c
 
 == check-metadata
 
-Check the taxonomy metadata in AsciiDoc page headers against the docs taxonomy (taxonomy.yml in the docs repository). On every page, `:page-categories:` values must resolve to a concept: an unknown value, a deprecated value, or two values that are the same concept warn, and each message names the replacement. On a solution overview (`:page-layout: solution`), `:page-solution-use-cases:`, `:page-solution-industries:`, `:page-solution-technologies:`, and `:page-solution-platforms:` must resolve within their own facet, and an unknown value or a duplicate concept is an error. `:page-topic-type:` is checked against the content types, as a warning. --strict turns every warning into an error. The taxonomy comes from --taxonomy (a path or URL), else the docs checkout at the current directory, else $REDPANDA_DOCS_PATH, else the published file. The build runs the same rules (extension-utils/metadata-check.js), so the two never disagree. --fix first rewrites `:page-categories:` in place: each value becomes its concept's preferred label, a deprecated value becomes its replacements, and a replacement that is a task is dropped (the task comes from the module). Values that need a judgment call (no replacement, or a content type) are left as they are and still warn. --suggest also lists, for each page, the topics, use cases, technologies, and industries its text names that its header does not carry yet, so authors and agents choose values from the taxonomy instead of inventing them. Matching is deterministic, with no model: every live concept's prefLabel and altLabels are matched case-insensitively on whole words against the title, `:description:`, the page path (module and directories), section headings, and body, code included and included partials followed. Words split on anything that is not a letter or digit, so the code literal `postgres_cdc` names PostgreSQL (altLabel Postgres) and Change data capture (altLabel CDC). A two-letter label such as Go matches only in its exact case and never as the first word of a sentence. Hits are weighted title 8, path 6, description 5, heading 1.5 each (up to 3), and body 1 + log2(n) (at most 3). A suggestion never names a deprecated concept, never takes a facet past its cardinality, and skips what the page carries or what that implies; on a solution overview a technology that a topic implies (Iceberg Topics implies Apache Iceberg) is suggested in page-solution-technologies. Each suggestion has a score, a reason, and evidence (the matched term, where, and the line). --min-score defaults to 5 for Product Docs pages and 3 for solution overviews; --limit (per facet) to 3 and 6. Each suggestion also has the line it belongs on (its attribute's entry in the header, else the page's first line) and whether the page has no page-categories yet, and the JSON lists the pages without page-categories under `suggest.uncategorized`, with how many suggestions each got. Suggestions are under `suggest` in the JSON, apart from `findings`, and never change the exit code, with --strict or without. The reusable check-metadata workflow reports them as notices and in the job summary. --suggest also lists candidates: frequent, distinctive terms on a page that no concept's label or altLabel matches, in any scheme, for proposing new concepts or altLabels. They are repeated capitalized terms in prose (Amazon S3, Debezium) and component identifiers (`aws_s3` output, xrefs to Connect component pages), each with a count, the lines, and a likely facet from a cue word after it (a connector, database, format, or product word). Terms in the terminology lists (--terminology, default the docs glossary in the checkout or $REDPANDA_DOCS_PATH) are dropped, and so are stop words and common English, language keywords (NULL, GROUP BY), Kubernetes object kinds (Pods, PersistentVolumeClaim), terms only ever on sales or licensing lines (Redpanda Sales, Enterprise Edition), and words the page also writes in lowercase. The product's own name is stripped from the front of a term (Redpanda Terraform counts as Terraform) and alone is no term. Connect component xrefs count for inputs, outputs, and caches only. --candidates-only skips the check and the suggestions and aggregates candidates across the pages: one entry per term, with the pages it is on, leaving out terms on more than a fifth of the pages (boilerplate). Exit 0 without errors, 1 with errors, 2 when the check could not run.
+Check the taxonomy metadata in AsciiDoc page headers against the docs taxonomy (taxonomy.yml in the docs repository). On every page, `:page-categories:` values must resolve to a concept: an unknown value, a deprecated value, or two values that are the same concept warn, and each message names the replacement. On a solution overview (`:page-layout: solution`), `:page-solution-use-cases:`, `:page-solution-industries:`, `:page-solution-technologies:`, and `:page-solution-platforms:` must resolve within their own facet, and an unknown value or a duplicate concept is an error. `:page-topic-type:` is checked against the content types, as a warning. --strict turns every warning into an error. The taxonomy comes from --taxonomy (a path or URL), else the docs checkout at the current directory, else $REDPANDA_DOCS_PATH, else the published file. The build runs the same rules (extension-utils/metadata-check.js), so the two never disagree. --fix first rewrites `:page-categories:` in place: each value becomes its concept's preferred label, a deprecated value becomes its replacements, and a replacement that is a task is dropped (the task comes from the module). Values that need a judgment call (no replacement, or a content type) are left as they are and still warn. --suggest also lists, for each page, the topics, use cases, technologies, and industries its text names that its header does not carry yet, so authors and agents choose values from the taxonomy instead of inventing them. Matching is deterministic, with no model: every live concept's prefLabel and altLabels are matched case-insensitively on whole words against the title, `:description:`, the page path (module and directories), section headings, and body, code included and included partials followed. Words split on anything that is not a letter or digit, so the code literal `postgres_cdc` names PostgreSQL (altLabel Postgres) and Change data capture (altLabel CDC). A two-letter label such as Go matches only in its exact case and never as the first word of a sentence. Hits are weighted title 8, path 6, description 5, heading 1.5 each (up to 3), and body 1 + log2(n) (at most 3). A suggestion never names a deprecated concept, never takes a facet past its cardinality, and skips what the page carries or what that implies; on a solution overview a technology that a topic implies (Iceberg Topics implies Apache Iceberg) is suggested in page-solution-technologies. Each suggestion has a score, a reason, and evidence (the matched term, where, and the line). --min-score defaults to 5 for Product Docs pages and 3 for solution overviews; --limit (per facet) to 3 and 6. Each suggestion also has the line it belongs on (its attribute's entry in the header, else the page's first line) and whether the page has no page-categories yet, and the JSON lists the pages without page-categories under `suggest.uncategorized`, with how many suggestions each got. Suggestions are under `suggest` in the JSON, apart from `findings`, and never change the exit code, with --strict or without. The reusable check-metadata workflow reports them as notices and in the job summary. Every changed file is also checked for glossterm targets with no glossary entry (rule unknown-glossary-term, a warning): a target must be a term's term-name or one of its alt-labels, ignoring case, unless the macro passes an inline definition. In a build such a target renders as plain text with a "not yet defined" tooltip. The glossary comes from --glossary (a term partials directory, or a terms.json path or URL), else shared/modules/terms/partials in the checkout or $REDPANDA_DOCS_PATH, else, when the taxonomy also came from the site, the published terms.json. --no-glossary skips this check. --suggest also lists candidates: frequent, distinctive terms on a page that no concept's label or altLabel matches, in any scheme, for proposing new concepts or altLabels. They are repeated capitalized terms in prose (Amazon S3, Debezium) and component identifiers (`aws_s3` output, xrefs to Connect component pages), each with a count, the lines, and a likely facet from a cue word after it (a connector, database, format, or product word). Terms in the terminology lists (--terminology, default the docs glossary in the checkout or $REDPANDA_DOCS_PATH) are dropped, and so are stop words and common English, language keywords (NULL, GROUP BY), Kubernetes object kinds (Pods, PersistentVolumeClaim), terms only ever on sales or licensing lines (Redpanda Sales, Enterprise Edition), and words the page also writes in lowercase. The product's own name is stripped from the front of a term (Redpanda Terraform counts as Terraform) and alone is no term. Connect component xrefs count for inputs, outputs, and caches only. --candidates-only skips the check and the suggestions and aggregates candidates across the pages: one entry per term, with the pages it is on, leaving out terms on more than a fifth of the pages (boilerplate). Exit 0 without errors, 1 with errors, 2 when the check could not run.
 
 *Why use it:*
 
@@ -1786,6 +1912,12 @@ With --suggest, suggest only for pages without :page-categories:
 
 `--candidates-only`::
 List only candidate terms, frequent distinctive terms that no concept matches, aggregated across the pages with the pages each appears in
+
+`--glossary <path|url>`::
+Glossary to check glossterm targets against: a term partials directory or a terms.json path or URL (default: shared/modules/terms/partials in the checkout or $REDPANDA_DOCS_PATH, then https://docs.redpanda.com/shared/_attachments/terms.json)
+
+`--no-glossary`::
+Do not check glossterm targets
 
 `--terminology <paths>`::
 With --suggest or --candidates-only, comma-separated terminology lists whose terms are never candidates: a glossary partials directory, a Markdown word list, or a text file (default: the docs glossary, shared/modules/terms/partials, in the checkout or $REDPANDA_DOCS_PATH)
@@ -1843,10 +1975,10 @@ Root of the repo being scanned (antora.yml and modules/) (default: ".")
 Other component checkouts read into the same catalog, so data is selected exactly as the macros select it (for example ../docs ../rp-connect-docs)
 
 `--kinds <list>`::
-Comma-separated kinds to run: properties, rpk, connect (default: all; a named kind with no data is a setup error)
+Comma-separated kinds to run: properties, rpk, connect, operator (default: all; a named kind with no data is a setup error)
 
 `--data-file <path...>`::
-Dataset files that bypass selection, recognized by name: redpanda-properties-v<tag>.json, rpk-v<version>.json (the docs-data snapshot works), connect-<version>.json
+Dataset files that bypass selection, recognized by name: redpanda-properties-v<tag>.json, rpk-v<version>.json (the docs-data snapshot works), connect-<version>.json, operator-flags-v<version>.json
 
 `--files <path...>`::
 Scan only these files, relative to --docs-dir
@@ -2067,6 +2199,8 @@ display help for command
 * `helm-spec` - Generate AsciiDoc documentation for Helm charts. Requires either --tag or --branch for GitHub URLs.
 * `cloud-regions` - Generate Markdown table of cloud regions and tiers from GitHub YAML file
 * `redpanda-release-notes` - Generate a Self-Managed release-notes section from an rpchangelog release body
+* `k8s-release-notes` - Generate release notes for the Redpanda Operator and Helm charts from a changelog release body
+* `operator-flags` - Generate the Redpanda Operator flag reference and its data from an operator release. Requires --tag, --branch or --source-dir.
 * `crd-spec` - Generate Asciidoc documentation for Kubernetes CRD references. Requires either --tag or --branch.
 * `bundle-openapi` - Bundle Redpanda OpenAPI fragments for admin and connect APIs. Requires either --tag or --branch.
 * `update-connect-version` - Update the Redpanda Connect version in antora.yml
@@ -2119,6 +2253,12 @@ Fail if the cluster is not healthy within this many seconds (default: CLUSTER_RE
 
 `--settle-timeout <seconds>`::
 Stop waiting for new metric families after this many seconds (default: METRICS_SETTLE_MAX or 300)
+
+`--inventory <path>`::
+Source inventory from tools/metrics/extract_source.py. Adds the defining file to each metric in redpanda-metrics-<tag>.json, and the families the source registers that the scrape did not see
+
+`--dataset-dir <dir>`::
+Write redpanda-metrics-<tag>.json here instead of the output directory. In a docs repository, pass modules/reference/attachments, where the metric macros read it. Used only when --tag is a release tag such as v26.2.7
 
 `-h, --help`::
 display help for command
@@ -2969,6 +3109,135 @@ npx doc-tools generate redpanda-release-notes \
 - Phase 1 needs --body (+ --date); phase 2 needs --section-file. Fetching the
   body from the private streaming-enterprise release, and running the curation
   skill between the two phases, are wired by the docs-repo workflow, not here.
+
+=== generate k8s-release-notes
+
+Builds release notes for the Redpanda Operator and the Helm charts from the operator repository's changelog (the body of each GitHub Release there). The tag picks the project and the target page: `operator/vX.Y.Z`, `charts/redpanda/vX.Y.Z`, or `charts/console/vX.Y.Z`. Any other tag, including a prerelease, is a no-op. Phase 1 (--body --section-only) prints a candidate section: Markdown converted to AsciiDoc, hard-wrapped paragraphs joined, and issue numbers, ticket keys, and links into the redpanda-data GitHub organization removed. Phase 2 (--section-file --source-body) takes the curated section and checks it: its headings, that nothing in it points into private systems, and that every code span and version number in it also appears in the release body. It then adds the anchor, the source hash line, the "Before you upgrade" callout, and a pinned upgrade command, puts the section into the page in version order, and rebuilds the summary table at the top of the page. The chart version must be listed in the public Helm index, so the command works. A page that already holds the version from the same body is left alone; a changed body replaces the section. --changes gives both phases the release's changes.json: its changelog entries as data, with the audience and upgrade effects the engineers declared on each one. Entries declared internal are left out. The upgrade notes the entries declare become "Before you upgrade" exactly as written. When every entry declares its upgrade effects, nothing else is added to that list. The curated section is then checked against the published entries only, and may not have fewer entries of a kind than are declared public. If every entry is internal, phase 1 prints nothing and exits 0. A release without changes.json works as before. Phase 2 also rejects markup that release notes do not need (includes, macros, passthroughs, attribute entries), links and listing lines that the source does not have, and a block that is never closed. --lint checks a whole page for text that points into private systems and exits 1 if it finds any.
+
+*Why use it:*
+
+The operator repository is private, so its changelogs and releases are not readable by customers. The changelog is engineer-authored prose, so the deterministic part (parsing, removing private references, the checks, the command, insertion) is split from the editorial part, which a curation step does between the two phases.
+
+*Usage:*
+
+[,bash]
+----
+doc-tools generate k8s-release-notes [options]
+----
+
+*Options:*
+
+`--tag <tag>`::
+GA release tag, such as operator/v26.2.6 or charts/redpanda/v26.2.6
+
+`--body <file>`::
+Phase 1: release body markdown to build a candidate from (relative to repo root, must stay inside the repository)
+
+`--date <date>`::
+Release date as YYYY-MM-DD. Required in phase 1. In phase 2, the curated section must carry it
+
+`--public-body <file>`::
+Phase 1 with --changes: also write the published entries as Markdown to this file (relative to repo root, must stay inside the repository). Give the curation step this file in place of the release body, which still has the entries declared internal
+
+`--section-only`::
+Phase 1: print the candidate section
+
+`--section-file <file>`::
+Phase 2: the curated section to check and insert (relative to repo root, must stay inside the repository)
+
+`--source-body <file>`::
+Phase 2: the release body the curated section came from (relative to repo root, must stay inside the repository)
+
+`--changes <file>`::
+Both phases: the release's changes.json, its changelog entries as data (relative to repo root, must stay inside the repository). Entries declared internal are left out, and the upgrade notes the entries declare are used as written
+
+`--page <file>`::
+Target page (relative to repo root, must stay inside the repository). Default: the page for the tag's project
+
+`--index-url <url>`::
+Helm repository index to check the chart version against (default: "https://charts.redpanda.com/index.yaml")
+
+`--wait <seconds>`::
+Phase 2: keep retrying this long for the chart version to appear in the Helm index (default: "0")
+
+`--lint`::
+Check --page for text that points into private systems
+
+`--dry-run`::
+Print the updated page to stdout instead of writing it
+
+`-h, --help`::
+display help for command
+
+*Examples:*
+
+[,bash]
+----
+# Phase 1: build the candidate
+npx doc-tools generate k8s-release-notes \
+  --tag operator/v26.2.6 --date 2026-11-11 --body docs-data/body.md --section-only > candidate.adoc
+
+# Phase 2: check and insert the curated section
+npx doc-tools generate k8s-release-notes \
+  --tag operator/v26.2.6 --section-file curated.adoc --source-body docs-data/body.md --wait 900
+
+# Check a page
+npx doc-tools generate k8s-release-notes --lint --page modules/reference/pages/releases/operator.adoc
+----
+
+*Requirements:*
+
+- Fetching the release body from the private operator repository and running
+  the curation step are wired by the docs-repo workflow, not here.
+- Phase 2 reads https://charts.redpanda.com/index.yaml.
+
+=== generate operator-flags
+
+Generates the Redpanda Operator flag reference (reference:k-operator-flags.adoc) and the operator-flags-<version>.json attachment that the opflag: and opflagval: macros read. Builds the operator's own `run` command at the given release with Go and walks every flag it registers, deprecated and hidden ones included, so types and defaults match the release.
+
+*Usage:*
+
+[,bash]
+----
+doc-tools generate operator-flags [options]
+----
+
+*Options:*
+
+`-t, --tag <operatorTag>`::
+Operator release tag, such as operator/v26.2.5
+
+`-b, --branch <branch>`::
+Operator branch for in-progress content (requires --operator-version)
+
+`--operator-version <version>`::
+The operator version the output is for, such as v26.3.1 (defaults to the tag)
+
+`--source-dir <dir>`::
+An existing redpanda-operator checkout to read instead of cloning. With --tag, the tag is recorded as the source ref
+
+`--docs-dir <dir>`::
+The docs checkout to write into (default: ".")
+
+`--data-only`::
+Write the JSON attachment only, not the reference page
+
+`-h, --help`::
+display help for command
+
+*Examples:*
+
+[,bash]
+----
+npx doc-tools generate operator-flags --tag operator/v26.2.5
+npx doc-tools generate operator-flags --tag operator/v26.3.1 --source-dir ../redpanda-operator
+npx doc-tools generate operator-flags --source-dir ../redpanda-operator --operator-version v26.3.1
+----
+
+*Requirements:*
+
+- Go toolchain
+- A GitHub token (REDPANDA_GITHUB_TOKEN, GITHUB_TOKEN or GH_TOKEN) to clone the private operator repository, unless --source-dir is given
 
 === generate crd-spec
 
