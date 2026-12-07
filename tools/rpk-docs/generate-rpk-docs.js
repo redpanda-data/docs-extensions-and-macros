@@ -915,6 +915,42 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       continue
     }
 
+    // Sample output with an underlined title and no "$ command" before it:
+    // keep the title, underline, and rows as one no-copy block, or the
+    // underline reads as a block delimiter and the rows as prose.
+    if (isUnderlinedOutputTitle(lines, i)) {
+      let j = i
+      while (j < lines.length && lines[j].trim() !== '') j++
+      const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
+      codeBlockStore.push(`\n[.no-copy]\n----\n${lines.slice(i, j).map(l => l.trimEnd()).join('\n')}\n----\n`)
+      result.push('')
+      result.push(placeholder)
+      result.push('')
+      i = j
+      continue
+    }
+
+    // An unindented sample after a lead-in ending in "Example:" (rpk group
+    // offset-delete's "topic_a 0" / "topic_a 1" file): two or more short
+    // lines with no sentence punctuation. As prose they would join into one
+    // line and get a closing period.
+    if (/^\S/.test(line) && result.length > 0 && result[result.length - 1].trim() === '') {
+      const lead = [...result].reverse().find(l => l.trim() !== '')
+      if (lead && /\bExample:\s*$/.test(lead)) {
+        let j = i
+        while (j < lines.length && lines[j].trim() !== '') j++
+        const run = lines.slice(i, j)
+        if (run.length >= 2 && run.every(l => l.length <= 40 && !/[.!?:;,]\s*$/.test(l) && !/^[A-Z][a-z]/.test(l))) {
+          const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
+          codeBlockStore.push(`\n[,text]\n----\n${run.map(l => l.trimEnd()).join('\n')}\n----\n`)
+          result.push(placeholder)
+          result.push('')
+          i = j
+          continue
+        }
+      }
+    }
+
     // Colon-introduced code sample: prose ending with ":" followed by an
     // indented block that is not a list (Cedar policies, config snippets).
     // Deeply indented (4+ space) blocks are literals by help-text convention
@@ -1537,7 +1573,11 @@ function convertIndentedTablesToAsciiDoc(text, options = {}) {
         // as rpk topic consume's int16  ("half word"), are not a column.
         const alignedColumns = [...startCounts.values()].filter(n => n >= 2 && n * 2 >= columnStarts.length).length
         const secondStarts = new Set(columnStarts.map(starts => starts[0]))
-        const multiColumn = alignedColumns >= 2 || (alignedColumns >= 1 && secondStarts.size > 1)
+        // A first row of three or more all-caps column names is the header
+        // of sample output, however its rows line up (rpk cluster
+        // maintenance status pads one column a space off).
+        const headerRow = parsedRows.length > 0 && parsedRows[0].length >= 3 && OUTPUT_HEADER_ROW_RE.test(parsedRows[0].join('  '))
+        const multiColumn = headerRow || alignedColumns >= 2 || (alignedColumns >= 1 && secondStarts.size > 1)
         if (parsedRows.length >= 2 && multiColumn) {
           const indents = tableLines.filter(l => l.trim()).map(l => l.match(/^[ \t]*/)[0].length)
           const strip = Math.min(...indents)
@@ -2430,6 +2470,23 @@ function filterExamples(text, excludePatterns) {
   return trimBlankLines(filteredLines.join('\n').replace(/\n(?:[ \t]*\n){2,}/g, '\n\n'))
 }
 
+// A column header row of sample output: two or more all-caps tokens
+// separated by runs of 2+ spaces ("PARTITION      MOVING-TO  COMPLETION-%").
+const OUTPUT_HEADER_ROW_RE = /^[ \t]*[A-Z][A-Z0-9_%-]*(?:[ ]{2,}[A-Z][A-Z0-9_%-]*)+[ \t]*$/
+
+/**
+ * Whether lines[i] is the title of a sample output table: an all-caps line
+ * underlined with = or -, followed by a column header row.
+ * @param {string[]} lines
+ * @param {number} i
+ * @returns {boolean}
+ */
+function isUnderlinedOutputTitle(lines, i) {
+  return /^[A-Z][A-Z0-9 &/-]*[A-Z0-9]$/.test(lines[i] || '') &&
+    /^\s*(={3,}|-{3,})\s*$/.test(lines[i + 1] || '') &&
+    OUTPUT_HEADER_ROW_RE.test(lines[i + 2] || '')
+}
+
 /**
  * Parse ALL CAPS sections from description
  * @param {string} desc - Description text
@@ -2470,6 +2527,11 @@ function parseDescriptionSections(desc) {
         if (/^\$\s/.test(lines[p])) { headerMatch = null; break }
       }
     }
+    // So is an underlined all-caps title whose next line is a column header
+    // row ("REALLOCATION FAILURE DETAILS" / "====" / "PARTITION    REASON",
+    // rpk cluster brokers decommission-status): sample output, even with no
+    // "$ command" before it.
+    if (headerMatch && isUnderlinedOutputTitle(lines, i)) headerMatch = null
     if (headerMatch) {
       // Help text often underlines section titles with a run of = or -
       // characters. Consume the underline: left in the content, a line of

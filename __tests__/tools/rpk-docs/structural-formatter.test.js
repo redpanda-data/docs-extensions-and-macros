@@ -8,6 +8,7 @@ const {
   formatDescription,
   ensurePeriod,
   capToTwoSentences,
+  parseDescriptionSections,
   derivePluginBinaryName,
   rewritePluginBinaryNames
 } = require('../../../tools/rpk-docs/generate-rpk-docs.js')
@@ -238,5 +239,49 @@ describe('indented command runs', () => {
 
   test('still joins a command and its indented flag line', () => {
     expect(formatDescription('Run:\n\n    rpk topic produce foo\n        --brokers a,b\n', null)).toContain('rpk topic produce foo \\\n--brokers a,b')
+  })
+})
+
+describe('sample output', () => {
+  // rpk cluster brokers decommission-status
+  const decommission = [
+    'If a partition cannot be moved for some reason, the command reports the',
+    "problematic partition in the 'REALLOCATION FAILURE DETAILS' or 'ALLOCATION FAILURES'",
+    'section and decommission fails.',
+    '',
+    'REALLOCATION FAILURE DETAILS',
+    '============================',
+    'PARTITION    REASON',
+    'kafka/foo/1  Missing partition size information, all replicas may be offline',
+    'kafka/foo/7  Missing partition size information, all replicas may be offline'
+  ].join('\n')
+
+  test('does not split an underlined output title into a section', () => {
+    const { mainDescription, sections } = parseDescriptionSections(decommission)
+    expect(sections).toEqual({})
+    expect(mainDescription).toContain('REALLOCATION FAILURE DETAILS\n====')
+  })
+
+  test('keeps the titled output as one no-copy block', () => {
+    const out = render(parseDescriptionSections(decommission).mainDescription)
+    expect(out).toContain('[.no-copy]\n----\nREALLOCATION FAILURE DETAILS\n============================\nPARTITION    REASON\nkafka/foo/1  Missing')
+  })
+
+  test('still splits an underlined section title', () => {
+    const { sections } = parseDescriptionSections('Intro.\n\nFIELDS\n======\nSome prose here.')
+    expect(Object.keys(sections)).toEqual(['FIELDS'])
+  })
+
+  // rpk cluster maintenance status: the second row is one space off
+  test('keeps misaligned columns with an all-caps header row as a literal block', () => {
+    const out = render('The output can be used to monitor the progress of node draining.\n\n   NODE-ID  ENABLED  FINISHED  ERRORS  PARTITIONS  ELIGIBLE  TRANSFERRING  FAILED\n   1        false     false     false   0           0         0             0\n\nField descriptions:')
+    expect(out).not.toContain('|Value |Description')
+    expect(out).toContain('....\nNODE-ID  ENABLED  FINISHED  ERRORS  PARTITIONS  ELIGIBLE  TRANSFERRING  FAILED\n1        false     false')
+  })
+
+  // rpk group offset-delete
+  test('keeps an unindented sample file after Example: as a block', () => {
+    const out = render('The file must contain lines of topic/partitions\nseparated by a tab or space. Example:\n\ntopic_a 0\ntopic_a 1\ntopic_b 0')
+    expect(out).toContain('Example:\n\n[,text]\n----\ntopic_a 0\ntopic_a 1\ntopic_b 0\n----')
   })
 })
