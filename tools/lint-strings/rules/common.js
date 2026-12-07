@@ -475,6 +475,7 @@ const CLI_BACKTICK_RULE = {
   why: 'CLI help text is printed in the terminal, not rendered. pflag (rpk, the Redpanda Operator) and urfave/cli (Redpanda Connect) take the first backtick span of a flag usage string as the flag\'s value placeholder: --help prints that text after the flag name and drops the backticks, so a bool flag can show as "--metrics-secure false", a value the flag does not take. Command help prints backticks literally. Write code values bare: the docs generators put flags, snake_case names, paths and URLs in inline code.',
   standard: STANDARD.rpk,
   severity: 'error',
+  tier: 'unclear',
   check: (decl) => {
     const kinds = CLI_HELP_KINDS[decl.surface]
     if (!kinds || !decl.meta || !kinds.includes(decl.meta.kind)) return []
