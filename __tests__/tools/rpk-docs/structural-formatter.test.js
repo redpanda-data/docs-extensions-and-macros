@@ -67,3 +67,57 @@ describe('example captions (helpers.ensurePeriod)', () => {
     expect(helpers.ensurePeriod('Lint a file:')).toBe('Lint a file:')
   })
 })
+
+describe('lists', () => {
+  // rpk security acl list
+  test('separates an indented * list from its lead-in line', () => {
+    const raw = 'The --resource-pattern-type, defaulting to "any", configures how to filter\nresource names:\n  * "any" returns exact name matches of either prefixed or literal pattern type\n  * "literal" returns exact name matches\n\nThe list command lists ACLs.'
+    const out = render(raw)
+    expect(out).toContain('resource names:\n\n* ')
+    expect(out).toMatch(/\n\* .*literal.* returns exact name matches\n\nThe list command/)
+  })
+
+  // rpk topic storage mode-migration migrate-tiered
+  test('ends a list before unindented text that follows its last item', () => {
+    const raw = "Migration requires:\n  * 'cloud_storage_enabled' set to true.\n  * The 'topic_storage_mode_migration' cluster feature active.\nThe command checks all three before it changes anything."
+    expect(render(raw)).toMatch(/feature active\.\n\nThe command checks/)
+  })
+
+  test('keeps a wrapped continuation line with its item', () => {
+    const raw = "A topic is selected when all of these are true:\n  * 'redpanda.storage.mode.impl' is 'tiered_v1', or it is 'unset' and\n    'redpanda.remote.write' is enabled.\n  * It is not a read replica."
+    expect(render(raw)).toMatch(/\n\* .* and\n    .*redpanda\.remote\.write.* is enabled\.\n\* It is not a read replica\./)
+  })
+
+  // rpk cluster self-test status
+  test('nests an item indented under a column-0 item', () => {
+    const raw = 'Possible results are:\n\n* One or more jobs still running\n  * Returns the IDs of Redpanda brokers (nodes) still running self-tests.\n\n* No jobs running:\n  * Returns the cached results for all brokers of the last completed test.'
+    const out = render(raw)
+    expect(out).toContain('* One or more jobs still running\n** Returns the IDs')
+    expect(out).toContain('* No jobs running:\n** Returns the cached results')
+  })
+
+  // rpk container start (docs-data/rpk-overrides.json description)
+  test('keeps a flat list flat when only its first item lost its indent', () => {
+    const out = render('Ports:\n\n* `--kafka-ports`\n  * `--admin-ports`\n  * `--rpc-ports`')
+    expect(out).toBe('Ports:\n\n* `--kafka-ports`\n* `--admin-ports`\n* `--rpc-ports`')
+  })
+
+  // rpk cluster self-test start
+  test('keeps ** and *** nested items a list, not a [,text] block', () => {
+    const raw = 'Available tests to run:\n\n* Disk tests:\n  ** Throughput test: 512 KB messages, sequential read/write\n     *** Uses a larger request message sizes and deeper I/O queue depth.\n  ** 16 KB test\n* Network tests:\n  ** Throughput test: 8192-bit messages'
+    const out = render(raw)
+    expect(out).not.toContain('[,text]')
+    expect(out).toContain('* Disk tests:\n** Throughput test: 512 KB messages, sequential read/write\n*** Uses a larger')
+    expect(out).toContain('** 16 KB test\n* Network tests:\n** Throughput test')
+  })
+
+  // rpk cluster storage unmount
+  test('converts an unindented numbered list after a lead-in line', () => {
+    const raw = 'This command performs an operation that:\n1. Rejects all writes to the topic\n2. Flushes data to Tiered Storage\n3. Removes the topic from the cluster\n\nKey Points:'
+    expect(render(raw)).toContain('operation that:\n\n. Rejects all writes to the topic\n. Flushes data to Tiered Storage\n. Removes the topic from the cluster.')
+  })
+
+  test('leaves a wrapped line that starts with a number alone', () => {
+    expect(render('The default is\n2. Set it higher\n3. if needed')).not.toContain('\n. ')
+  })
+})

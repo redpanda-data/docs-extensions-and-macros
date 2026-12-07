@@ -935,7 +935,9 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
         (prevNonBlank && /:\s*$/.test(prevNonBlank) && /^[ ]{2,}\S/.test(line)) ||
         (atChunkStart && /^[ ]{4,}\S/.test(line))
       ) &&
-      !/^[ ]{2,}(-|\*|\d+[.)])\s/.test(line) &&
+      // Lists stay lists, including AsciiDoc nested markers (** Throughput
+      // test, rpk cluster self-test start)
+      !/^[ ]{2,}(-|\*{1,5}|\.{1,5}|\d+[.)])\s/.test(line) &&
       !/^[ ]{2,}(--|rpk\s|\$\s)/.test(line)
     ) {
       const blockLines = []
@@ -1086,41 +1088,86 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
 function convertMarkdownLists(text) {
   if (!text) return text
 
-  // Find and convert markdown-style indented lists
-  // Pattern: text followed by newline + spaces + dash + space (first item)
-  // then more items with same pattern
-  //
-  // We use a single regex that:
-  // 1. Matches the text before the list (group 1)
-  // 2. Captures all the list items together
-  // 3. Converts dashes to asterisks and removes indentation
-
-  // Process the text to find list blocks
+  // Help text writes bullets as "  - item" or "  * item", often straight
+  // after a lead-in line with no blank line between them, and nests them by
+  // indenting deeper ("* One or more jobs still running" /
+  // "  * Returns the IDs..."). AsciiDoc reads a bullet line that follows a
+  // paragraph line as more of the paragraph, and ignores indentation, so:
+  // - a list gets a blank line before its first item and after its last;
+  // - each item moves to column 0, with one more * per level of indent;
+  // - an explicit nested marker (**, ***) keeps its level.
+  // Wrapped continuation lines stay with their item.
   const lines = text.split('\n')
   const result = []
+  const ITEM_RE = /^([ \t]*)(-|\*{1,5})[ \t]+(\S.*)$/
+  // A "-" item must be indented: "- " at column 0 is left as written.
+  const itemOf = line => {
+    const m = line.match(ITEM_RE)
+    if (!m || (m[1] === '' && m[2] === '-')) return null
+    return { indent: m[1].replace(/\t/g, '    ').length, marker: m[2], text: m[3] }
+  }
+
   let i = 0
-
   while (i < lines.length) {
-    const line = lines[i]
-
-    // Check if this line starts a markdown-style list item (indented dash)
-    if (/^[ \t]+-[ \t]+/.test(line)) {
-      // We found a list item - check if we need a blank line before it
-      // (need blank line if previous line is not empty and not a list item)
-      if (result.length > 0) {
-        const prevLine = result[result.length - 1]
-        if (prevLine !== '' && !/^\* /.test(prevLine)) {
-          result.push('') // Add blank line before list
-        }
-      }
-
-      // Convert this item: remove leading whitespace, change - to *
-      const converted = line.replace(/^[ \t]+-[ \t]+/, '* ')
-      result.push(converted)
-    } else {
-      result.push(line)
+    if (!itemOf(lines[i])) {
+      result.push(lines[i])
+      i++
+      continue
     }
-    i++
+    // Collect the list: items, their wrapped continuation lines, and blank
+    // lines between items.
+    const entries = []
+    while (i < lines.length) {
+      const item = itemOf(lines[i])
+      if (item) {
+        entries.push({ ...item, rest: [] })
+        i++
+      } else if (lines[i].trim() === '') {
+        let k = i
+        while (k < lines.length && lines[k].trim() === '') k++
+        if (k >= lines.length || !itemOf(lines[k])) break
+        entries.push({ blank: true })
+        i = k
+      } else if (/^\s/.test(lines[i])) {
+        entries[entries.length - 1].rest.push(lines[i])
+        i++
+      } else {
+        break
+      }
+    }
+    const items = entries.filter(e => !e.blank)
+    // A first item at column 0 whose siblings all sit at one deeper indent
+    // lost its indent in an earlier edit (an override copied from a page
+    // where the first line was trimmed): they are one flat list. A real
+    // parent has siblings of its own or ends in a colon.
+    if (items.length > 1 && !/:\s*$/.test(items[0].text) && items[0].marker.length === 1) {
+      const rest = items.slice(1)
+      if (rest.every(it => it.marker.length === 1 && it.indent === rest[0].indent && it.indent > items[0].indent)) {
+        items[0].indent = rest[0].indent
+      }
+    }
+    const indents = []
+    for (const it of items) {
+      if (it.marker.length > 1) {
+        it.depth = it.marker.length
+        indents.length = it.depth - 1
+        indents.push(it.indent)
+      } else {
+        while (indents.length && it.indent < indents[indents.length - 1]) indents.pop()
+        if (!indents.length || it.indent > indents[indents.length - 1]) indents.push(it.indent)
+        it.depth = indents.length
+      }
+    }
+    if (result.length > 0 && result[result.length - 1].trim() !== '') result.push('')
+    for (const e of entries) {
+      if (e.blank) {
+        result.push('')
+        continue
+      }
+      result.push(`${'*'.repeat(e.depth)} ${e.text}`, ...e.rest)
+    }
+    // Unindented text after the last item starts a new paragraph
+    if (i < lines.length && lines[i].trim() !== '') result.push('')
   }
 
   return result.join('\n')
@@ -1154,17 +1201,22 @@ function convertNumberedListsToAsciiDoc(text, options = {}) {
 
     // Check if this line starts a numbered list (indented number followed by period and space)
     // Pattern: spaces, then 1-3 digits, period, space, content
-    if (/^[ \t]+(\d{1,3})\.\s+.+/.test(line)) {
+    // An unindented list must start at 1 ("This command performs an
+    // operation that:\n1. Rejects all writes...", rpk cluster storage
+    // unmount), so a wrapped line that happens to start with a number is
+    // not taken for one.
+    const start = line.match(/^([ \t]*)(\d{1,3})\.\s+.+/)
+    if (start && (start[1] !== '' || start[2] === '1')) {
       // Found potential list start - collect consecutive numbered items
       const listLines = [line]
       let j = i + 1
-      let expectedNum = parseInt(line.match(/^[ \t]+(\d{1,3})\./)[1]) + 1
+      let expectedNum = parseInt(start[2]) + 1
 
       while (j < lines.length) {
         const nextLine = lines[j]
 
         // Check if it's the next numbered item
-        const nextMatch = nextLine.match(/^[ \t]+(\d{1,3})\.\s+.+/)
+        const nextMatch = nextLine.match(/^[ \t]*(\d{1,3})\.\s+.+/)
         if (nextMatch && parseInt(nextMatch[1]) === expectedNum) {
           listLines.push(nextLine)
           expectedNum++
@@ -1173,7 +1225,7 @@ function convertNumberedListsToAsciiDoc(text, options = {}) {
         // Allow blank lines within the list
         else if (/^[ \t]*$/.test(nextLine) && j + 1 < lines.length) {
           const afterBlank = lines[j + 1]
-          const afterMatch = afterBlank.match(/^[ \t]+(\d{1,3})\.\s+.+/)
+          const afterMatch = afterBlank.match(/^[ \t]*(\d{1,3})\.\s+.+/)
           if (afterMatch && parseInt(afterMatch[1]) === expectedNum) {
             listLines.push(nextLine) // Include blank line
             j++
@@ -1199,10 +1251,12 @@ function convertNumberedListsToAsciiDoc(text, options = {}) {
             result.push(listLine) // Keep blank lines
           } else {
             // Remove indentation and number, replace with '.'
-            const content = listLine.replace(/^[ \t]+\d{1,3}\.\s+/, '')
+            const content = listLine.replace(/^[ \t]*\d{1,3}\.\s+/, '')
             result.push(`. ${content}`)
           }
         }
+        // Text straight after the last item starts a new paragraph
+        if (j < lines.length && /^\S/.test(lines[j])) result.push('')
 
         i = j
         continue
