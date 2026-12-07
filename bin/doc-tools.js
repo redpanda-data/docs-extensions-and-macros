@@ -1609,6 +1609,7 @@ automation
   .option('--from-source <path>', 'Path to local rpk source (src/go/rpk directory)')
   .option('--from-json <path>', 'Regenerate docs from an existing versioned JSON file (skips building)')
   .option('--plugin <name>', 'Refresh a single rpk plugin\'s docs (ai, connect, k8s, check). Requires --from-json. Installs the plugin, splices its fresh subtree into the snapshot, and re-renders.')
+  .option('--resave-snapshot', 'With --from-json, rewrite the snapshot tree with the current overrides applied. Writes only when the tree changes. A --plugin refresh already saves the snapshot, so the flag has no effect there.')
   .option('--plugin-version <version>', 'Plugin version to install and record (for example, 4.102.0). Defaults to the latest published version.')
   .option('--plugin-pin <name=version>', 'Pin a plugin version for the installs during full generation (repeatable, for example --plugin-pin k8s=26.3.1-beta.1). Required for pre-GA plugins with no promoted latest version.', (value, pins) => {
     const eq = value.indexOf('=')
@@ -1644,6 +1645,12 @@ automation
         process.exit(1)
       }
 
+      if (options.resaveSnapshot && !options.fromJson) {
+        console.error('Error: --resave-snapshot requires --from-json <snapshot>')
+        console.error('It rewrites the merged tree of an existing committed snapshot.')
+        process.exit(1)
+      }
+
       // Handle --update-whats-new with optional path
       let whatsNewPath = null
       if (options.updateWhatsNew !== undefined) {
@@ -1658,6 +1665,7 @@ automation
         fromSource: options.fromSource,
         fromJson: options.fromJson,
         plugin: options.plugin,
+        resaveSnapshot: options.resaveSnapshot,
         pluginVersion: options.pluginVersion,
         pluginPins: options.pluginPin,
         rpkBin: options.rpkBin,
