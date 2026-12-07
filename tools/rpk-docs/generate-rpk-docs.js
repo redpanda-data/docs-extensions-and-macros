@@ -2714,7 +2714,7 @@ function findTopLevelWithSubcommands(tree) {
 }
 
 // KNOWN_PLUGINS and PLUGIN_SHIM_COMMANDS: see known-plugins.js.
-const { KNOWN_PLUGINS, PLUGIN_SHIM_COMMANDS } = require('./known-plugins')
+const { KNOWN_PLUGINS, PLUGIN_SHIM_COMMANDS, isRpkOwnedPluginPath } = require('./known-plugins')
 
 /**
  * Managed plugins that run from their root command and have no subcommands:
@@ -2917,6 +2917,38 @@ function updateNavFile(navFile, commands, resolvedOverrides, topLevelWithSubcomm
  * @param {Object} options - Generation options
  * @returns {Object} Generation result
  */
+/**
+ * rpk parses its own global flags (--verbose/-v, --config, -X, ...) out of a
+ * plugin command line before it runs the plugin (cobraext.StripFlagset in
+ * the plugin hooks), so a plugin flag with the same long name or shorthand
+ * never reaches the plugin. Returns a sentence that says so, or null.
+ * The plugin's install/uninstall/upgrade shim is rpk code and is skipped.
+ * @param {string} commandPath - e.g. 'rpk connect lint'
+ * @param {Object} flag - Flag from the tree ({ name, shorthand })
+ * @param {Array<Object>} globalFlags - rpk's global flags (tree.global_flags)
+ * @returns {string|null}
+ */
+function rpkInterceptNote (commandPath, flag, globalFlags = []) {
+  const parts = commandPath.split(' ')
+  if (!KNOWN_PLUGINS.includes(parts[1])) return null
+  if (parts.length === 3 && PLUGIN_SHIM_COMMANDS.has(parts[2])) return null
+  const longHit = (globalFlags || []).some(g => g.name === flag.name)
+  const shortHit = Boolean(flag.shorthand) && (globalFlags || []).some(g => g.shorthand === flag.shorthand)
+  if (longHit && shortHit) {
+    return `rpk reads \`-${flag.shorthand}\` and \`--${flag.name}\` as its own global flags and does not pass them to the plugin.`
+  }
+  if (longHit) return `rpk reads \`--${flag.name}\` as its own global flag and does not pass it to the plugin.`
+  if (shortHit) {
+    return `rpk reads \`-${flag.shorthand}\` as its own global flag and does not pass it to the plugin. Use \`--${flag.name}\` instead.`
+  }
+  return null
+}
+
+function appendSentence (text, sentence) {
+  if (!sentence) return text
+  return text ? `${text} ${sentence}` : sentence
+}
+
 async function generateRpkDocs(options = {}) {
   const {
     tree,
@@ -3155,7 +3187,9 @@ async function generateRpkDocs(options = {}) {
     const pathParts = commandPath.split(' ')
     let pluginName = null
     let pluginVersion = null
-    if (pathParts.length >= 2 && pluginVersions[pathParts[1]]) {
+    // The plugin root and its install/uninstall/upgrade shim are rpk code,
+    // so their "introduced in" note names no plugin
+    if (pathParts.length >= 2 && pluginVersions[pathParts[1]] && !isRpkOwnedPluginPath(commandPath)) {
       pluginName = pathParts[1]
       pluginVersion = pluginVersions[pathParts[1]]
     }
@@ -3269,7 +3303,10 @@ async function generateRpkDocs(options = {}) {
         ...flag,
         name: flag.shorthand ? `-${flag.shorthand}, --${flag.name}` : `--${flag.name}`,
         type: flag.type || '-',
-        description: ensurePeriod(formatDescription(flag.description || '', textTransformations)),
+        description: appendSentence(
+          ensurePeriod(formatDescription(flag.description || '', textTransformations)),
+          rpkInterceptNote(commandPath, flag, tree.global_flags)
+        ),
         // rpk --help prints these, so the reference does too.
         required: flag.required === true,
         defaultValue: flagDefaultToShow(flag),
@@ -3610,6 +3647,7 @@ function writeEnvVarsPartial (tree, partialsDir) {
 }
 
 module.exports = {
+  rpkInterceptNote,
   generateRpkDocs,
   writeEnvVarsPartial,
   derivePartialsDir,
