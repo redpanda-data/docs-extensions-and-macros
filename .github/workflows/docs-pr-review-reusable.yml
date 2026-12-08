@@ -233,6 +233,14 @@ env:
   # upstream-doc-strings.yml and the Nov 25 run on docs-team-standards#3057
   # called it through the same provider.
   REVIEW_MODEL: us.anthropic.claude-sonnet-5
+  # The Claude Code CLI every model job installs. 2.1.303 since 2026-12-08,
+  # for the ADP trace export (claude-skill's adp_traces): ADP drops the
+  # spans of 2.1.263 and earlier, which send no conversation id (docs#2240).
+  # Pinned here, not read from the CLAUDE_CLI_VERSION org variable (still
+  # 2.1.258), so the review's version changes in a reviewed PR. The
+  # allowlist behavior claude-skill describes was verified on 2.1.258:
+  # re-run that verification before merging a bump.
+  REVIEW_CLI_VERSION: '2.1.303'
   # The goal every review prompt opens with. One copy, so the reviews can't
   # drift apart on it.
   REVIEW_GOAL: >-
@@ -1055,7 +1063,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1310,7 +1318,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1415,7 +1423,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1500,7 +1508,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1739,7 +1747,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           # Its own directory, not review-output: review-output/verdict.json
           # is the job's FINAL merged verdict, and the aggregate treats a
           # present verdict.json as "this branch ran". Writing the vision
@@ -1885,7 +1893,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
