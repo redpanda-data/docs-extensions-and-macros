@@ -29,7 +29,8 @@
    "config_scope": "broker",
    "type": "array",
    "is_deprecated": false,
-   "nullable": false
+   "nullable": false,
+   "description": "Network address for the Admin API server."
   },
   "admin_api_doc_dir": {
    "name": "admin_api_doc_dir",
@@ -54,7 +55,8 @@
    "config_scope": "broker",
    "type": "array",
    "is_deprecated": false,
-   "nullable": false
+   "nullable": false,
+   "description": "Specifies the TLS configuration for the HTTP Admin API."
   },
   "advertised_kafka_api": {
    "name": "advertised_kafka_api",
@@ -434,7 +436,8 @@
    "cloud_readonly": false,
    "cloud_byoc_only": false,
    "is_deprecated": false,
-   "nullable": true
+   "nullable": true,
+   "description": "The account access key to be used for Azure Shared Key authentication with the Azure storage account configured by `cloud_storage_azure_storage_account`. If `null`, the property is disabled."
   },
   "cloud_storage_azure_storage_account": {
    "name": "cloud_storage_azure_storage_account",
@@ -4162,7 +4165,8 @@
    "cloud_readonly": false,
    "cloud_byoc_only": true,
    "is_deprecated": false,
-   "nullable": true
+   "nullable": true,
+   "description": "URL of Iceberg REST catalog endpoint."
   },
   "iceberg_rest_catalog_gcp_user_project": {
    "name": "iceberg_rest_catalog_gcp_user_project",
@@ -4409,7 +4413,8 @@
    "config_scope": "broker",
    "type": "array",
    "is_deprecated": false,
-   "nullable": false
+   "nullable": false,
+   "description": "Transport Layer Security (TLS) configuration for the Kafka API endpoint."
   },
   "kafka_batch_max_bytes": {
    "name": "kafka_batch_max_bytes",
