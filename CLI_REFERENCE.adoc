@@ -40,7 +40,7 @@ display help for command
 * `mcp-version` - Show MCP server version and configuration information
 * `check-dispatch-graph` - Check the repository_dispatch graph between engineering and docs repos: senders without listeners, listeners without senders, never-fired senders, failing receivers (exit 0 clean, 1 findings, 2 could not run)
 * `lint-strings` - Lint user-facing doc strings embedded in engineering source code (properties, metrics, ...)
-* `detect-enterprise-gating` - Find enterprise gating changes (license_required_feature values, config::enterprise<> wrappers and restricted values) in a core diff and print them as a doc-impact report
+* `detect-enterprise-gating` - Find enterprise gating changes (license_required_feature values, config::enterprise<> wrappers and restricted values, inline license checks) in a core diff and print them as a doc-impact report
 * `detect-install-pack-changes` - Find user-visible Redpanda Cloud install-pack changes (customer-managed and read-only properties, release lines, Redpanda versions) in a cloudv2 diff and print them as a doc-impact report
 * `declared-changes` - Read the user-facing change a PR description declares (UX Changes, User impact and why, and non-bug-fix Release Notes) and print it as JSON
 * `doc-impact-recording` - Extract the docs MCP calls from a Claude Code transcript into a doc-impact eval recording

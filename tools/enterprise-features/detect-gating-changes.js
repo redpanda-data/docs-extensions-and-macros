@@ -22,6 +22,16 @@
  *   - a changed `community_core_limit` in src/v/features/enterprise_features.h:
  *     the number of cores a Community Edition cluster may run changes, and the
  *     registry entry for `cluster_cores_over_limit` states that number.
+ *   - an inline license check added to (or removed from) a file under
+ *     src/v: a call to `check_license(...)` or `should_sanction()`. The code
+ *     path starts (or stops) failing without a valid license, with no enum
+ *     value and no enterprise property behind it, so the registry check has
+ *     nothing to compare.
+ *
+ * The inline check is how `rpk cluster connections list` came to need a
+ * license with nothing in the docs to say so (redpanda-data/community issue
+ * 399): ListKafkaConnections calls `utils::check_license` first, and that is
+ * the whole gate.
  *
  * streaming-enterprise PR 579 (2026-10-07) was the first miss: it added
  * `manual_finalization` to the enum and changed license enforcement, touched
@@ -48,6 +58,7 @@
 const ENUM_HEADER = 'src/v/features/enterprise_features.h'
 const CONFIG_HEADER = 'src/v/config/configuration.h'
 const CONFIG_SOURCE = 'src/v/config/configuration.cc'
+const SOURCE_ROOT = 'src/v/'
 
 const LICENSING_OVERVIEW = 'https://docs.redpanda.com/streaming/current/get-started/licensing/overview/'
 const DISABLE_PAGE = 'https://docs.redpanda.com/streaming/current/get-started/licensing/disable-enterprise-features/'
@@ -324,6 +335,43 @@ function restrictedValueChanges (lines, enterpriseNames) {
   return [...found].sort()
 }
 
+// A call to one of the two functions every inline license check goes through.
+const LICENSE_CHECK_CALL = /\b(?:check_license\s*\(|should_sanction\s*\(\s*\))/
+// Their declarations and definitions (`void check_license(...)`,
+// `bool feature_table::should_sanction() const {`) are not checks.
+const LICENSE_CHECK_DECL = /^\s*(?:(?:static|inline|virtual)\s+)*(?:void|bool)\s+[\w:]*(?:check_license|should_sanction)\s*\(/
+
+/**
+ * Whether a file under src/v can hold an inline license check that ships:
+ * C++ source, and not a test.
+ */
+function isLicenseCheckSource (path) {
+  return path.startsWith(SOURCE_ROOT) &&
+    /\.(?:cc|h)$/.test(path) &&
+    !/(?:^|\/)tests?\//.test(path) &&
+    !/_test\.(?:cc|h)$/.test(path)
+}
+
+/**
+ * Net inline license checks added to or removed from one file: the number of
+ * added lines that call `check_license(...)` or `should_sanction()`, less the
+ * number of removed ones. Counting the net means a call that moves within the
+ * file, or is reformatted, is not reported. Comment lines are skipped.
+ * @returns {number} above zero when checks were added, below when removed
+ */
+function inlineLicenseCheckChange (lines) {
+  let net = 0
+  for (const line of lines) {
+    const sign = line[0]
+    if (sign !== '+' && sign !== '-') continue
+    const body = line.slice(1)
+    if (/^\s*(?:\/\/|\*|\/\*)/.test(body)) continue
+    if (!LICENSE_CHECK_CALL.test(body) || LICENSE_CHECK_DECL.test(body)) continue
+    net += sign === '+' ? 1 : -1
+  }
+  return net
+}
+
 /**
  * Detect enterprise gating changes in a diff.
  * @param {string} diffText - unified diff (`git diff base...HEAD`)
@@ -419,6 +467,27 @@ function detectGatingChanges (diffText, { enterpriseNames = [] } = {}) {
       }
     }
   }
+  for (const file of files) {
+    if (!isLicenseCheckSource(file.path)) continue
+    const net = inlineLicenseCheckChange(file.lines)
+    if (net > 0) {
+      findings.push({
+        surface: 'enterprise-feature',
+        name: file.path,
+        change_kind: 'inline-license-check-added',
+        affected_pages: [LICENSING_OVERVIEW],
+        summary: `\`${file.path}\` gained ${net === 1 ? 'an inline license check' : `${net} inline license checks`} (a call to \`check_license\` or \`should_sanction\`). From the first release that contains this change, that code path fails or changes behavior without a valid enterprise license. There is no \`license_required_feature\` value and no \`config::enterprise<>\` property behind it, so the weekly registry check cannot see it. Find the command, endpoint or behavior it guards, say on its page that it needs a license, and add an entry to the enterprise features registry (${REGISTRY_URL}) with a \`manual\` source that names this file.`
+      })
+    } else if (net < 0) {
+      findings.push({
+        surface: 'enterprise-feature',
+        name: file.path,
+        change_kind: 'inline-license-check-removed',
+        affected_pages: [LICENSING_OVERVIEW],
+        summary: `\`${file.path}\` lost ${net === -1 ? 'an inline license check' : `${-net} inline license checks`} (a call to \`check_license\` or \`should_sanction\`). From the first release that contains this change, that code path may no longer need an enterprise license. Find the command, endpoint or behavior it guarded. If the license requirement is gone, update its page and the registry entry whose \`manual\` source names this file (${REGISTRY_URL}); if the check only moved to another file, nothing changes.`
+      })
+    }
+  }
   return findings
 }
 
@@ -473,6 +542,7 @@ module.exports = {
   ENUM_HEADER,
   CONFIG_HEADER,
   CONFIG_SOURCE,
+  SOURCE_ROOT,
   detectGatingChanges,
   buildDocImpact,
   withoutSent,
@@ -481,5 +551,7 @@ module.exports = {
   enterprisePropertyNames,
   restrictedValueChanges,
   coreLimitChange,
+  inlineLicenseCheckChange,
+  isLicenseCheckSource,
   splitFiles
 }
