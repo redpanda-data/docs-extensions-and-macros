@@ -2217,6 +2217,7 @@ function formatExamples(text) {
       result.push('----')
       result.push(command)
       result.push('----')
+      blockLang = 'bash'
       i++
     } else if (i + 1 < lines.length && /^\s*`rpk .+`\s*$/.test(lines[i + 1])) {
       // Description followed by backticked command on next line
@@ -2229,6 +2230,7 @@ function formatExamples(text) {
       result.push('----')
       result.push(command)
       result.push('----')
+      blockLang = 'bash'
       i += 2
     } else {
       // Regular line (blank line, non-indented description text, etc.)
