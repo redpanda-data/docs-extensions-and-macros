@@ -1,5 +1,22 @@
 # Changelog
 
+## [5.71.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.70.0...v5.71.0) (2026-12-09)
+
+
+### Features
+
+* **enterprise-features:** check property claims in manual entries ([#506](https://github.com/redpanda-data/docs-extensions-and-macros/issues/506)) ([082938b](https://github.com/redpanda-data/docs-extensions-and-macros/commit/082938bab328b4a3f5ea527b7238109689b234af))
+* **reference-values:** report Connect components a Cloud example cannot run ([#564](https://github.com/redpanda-data/docs-extensions-and-macros/issues/564)) ([1aa659f](https://github.com/redpanda-data/docs-extensions-and-macros/commit/1aa659f293bb21c2c7fbd32baf1fa79a27ffabd1))
+
+
+### Bug fixes
+
+* **component-catalog:** match the badge legend definitions to Connect ([#517](https://github.com/redpanda-data/docs-extensions-and-macros/issues/517)) ([18296b3](https://github.com/redpanda-data/docs-extensions-and-macros/commit/18296b3546b89b36edac73bfdeb1227ad289ee57))
+* **lint-screenshots:** report alt text over the length limit as a warning ([#523](https://github.com/redpanda-data/docs-extensions-and-macros/issues/523)) ([895515f](https://github.com/redpanda-data/docs-extensions-and-macros/commit/895515f7dcfd6067720d868884b2f51839376bc6))
+* **metrics:** leave the hand-curated reference pages alone unless asked ([#518](https://github.com/redpanda-data/docs-extensions-and-macros/issues/518)) ([fcadeaa](https://github.com/redpanda-data/docs-extensions-and-macros/commit/fcadeaaaa48d334bb5769c023285151af5949733))
+* **rpk-docs:** escape pipes in flag type cells ([#590](https://github.com/redpanda-data/docs-extensions-and-macros/issues/590)) ([91f26db](https://github.com/redpanda-data/docs-extensions-and-macros/commit/91f26db5b8176282f18de8b3312cdceba8cf1657))
+* **rpk-docs:** give the rpk source build time for a cold module download ([#566](https://github.com/redpanda-data/docs-extensions-and-macros/issues/566)) ([7aafa79](https://github.com/redpanda-data/docs-extensions-and-macros/commit/7aafa79f579006729cf526dbb765dda780d9f1c8))
+
 ## [5.70.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.69.0...v5.70.0) (2026-12-05)
 
 
