@@ -1828,8 +1828,10 @@ jobs:
           echo "Closed declarations now: $(grep -c . "$STATE_DIR/closed.txt" || true)"
           # Only a declaration this run closed has its fingerprint recorded.
           # One the model left out of `checked` stays open, so the next push
-          # reviews it again even when its text is unchanged.
-          jq -r --argjson closed "$closed_now" '((.declarations // [])[] | select(.key as $k | $closed | index($k)) | .fingerprint), (.summary.removedDeclarations // [])[].fingerprint, (.summary.reviewerWrittenDeclarations // [])[].fingerprint' lint-findings.json \
+          # reviews it again even when its text is unchanged. A closed
+          # declaration edited since is recorded too, so the published-content
+          # check runs once per edit, not on every later push.
+          jq -r --argjson closed "$closed_now" '((.declarations // [])[] | select(.key as $k | $closed | index($k)) | .fingerprint), (.summary.removedDeclarations // [])[].fingerprint, (.summary.reviewerWrittenDeclarations // [])[].fingerprint, (.summary.closedChangedDeclarations // [])[].fingerprint' lint-findings.json \
             | grep -E '^[0-9a-f]{16}$' >> "$STATE_DIR/reviewed.txt" || true
           sort -u -o "$STATE_DIR/reviewed.txt" "$STATE_DIR/reviewed.txt"
           echo "Reviewed fingerprints now: $(grep -c . "$STATE_DIR/reviewed.txt" || true)"

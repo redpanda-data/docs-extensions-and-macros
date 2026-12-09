@@ -2369,12 +2369,12 @@ exec node`)
           { key: '1111111111111111', fingerprint: 'aaaaaaaaaaaaaaaa' },
           { key: '2222222222222222', fingerprint: '$(touch pwned)' }
         ],
-        summary: { removedDeclarations: [{ fingerprint: 'cccccccccccccccc' }], reviewerWrittenDeclarations: [{ fingerprint: 'dddddddddddddddd' }] }
+        summary: { removedDeclarations: [{ fingerprint: 'cccccccccccccccc' }], reviewerWrittenDeclarations: [{ fingerprint: 'dddddddddddddddd' }], closedChangedDeclarations: [{ fingerprint: 'ffffffffffffffff' }] }
       }
       const r = execRun(step, { env: { STATE_DIR: dir, OUT: out }, files: { 'lint-findings.json': JSON.stringify(lint) } })
       expect(r.status).toBe(0)
       expect(fs.readFileSync(path.join(dir, 'reviewed.txt'), 'utf8').trim().split('\n'))
-        .toEqual(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb', 'cccccccccccccccc', 'dddddddddddddddd'])
+        .toEqual(['aaaaaaaaaaaaaaaa', 'bbbbbbbbbbbbbbbb', 'cccccccccccccccc', 'dddddddddddddddd', 'ffffffffffffffff'])
       expect(fs.readFileSync(path.join(dir, 'closed.txt'), 'utf8').trim().split('\n'))
         .toEqual(['1111111111111111', '2222222222222222'])
       expect(r.exists('pwned')).toBe(false)
