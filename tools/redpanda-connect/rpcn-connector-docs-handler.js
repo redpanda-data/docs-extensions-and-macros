@@ -1005,14 +1005,18 @@ async function loadConnectorDataForVersion(version, dataDir, options = {}) {
   if (!options.forceFresh && fs.existsSync(dataFile)) {
     let stored = null;
     let blocker = null;
+    let storedText = null;
     try {
-      stored = JSON.parse(fs.readFileSync(dataFile, 'utf8'));
+      storedText = fs.readFileSync(dataFile, 'utf8');
+      stored = JSON.parse(storedText);
       blocker = snapshotReuseBlocker(stored, version);
     } catch (err) {
       blocker = `file could not be parsed (${err.message})`;
     }
 
     if (!blocker) {
+      // Later rewrites of this file need its exact 64-bit integers.
+      exactJson.remember(version, storedText);
       console.log(`✓ Using existing data file: connect-${version}.json`);
       return stored;
     }
