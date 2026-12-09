@@ -168,6 +168,8 @@ async function releaseState (tag, { fetchImpl = globalThis.fetch, token = null }
   try {
     const api = `https://api.github.com/repos/${OWNER}/${REPO}/releases/tags/${encodeURIComponent(tag)}`
     const response = await fetchImpl(api, { signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT_MS), headers })
+    // An expired token must not hide a release that anyone can read.
+    if (token && (response.status === 401 || response.status === 403)) return releaseState(tag, { fetchImpl, token: null })
     if (!response.ok) return null
     const release = await response.json()
     return {
