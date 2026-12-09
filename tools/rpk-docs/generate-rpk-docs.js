@@ -2013,8 +2013,10 @@ function formatDescription(desc, customTransformations = null, options = {}) {
   // .redpanda/skills.yaml). Bare, such a path at the start of a table cell
   // or line is an AsciiDoc block title, and Asciidoctor drops it (rpk ai
   // skill sync). Prose segments only, so paths already in a span are kept.
+  // A path that follows a quote, < or = is left alone: the span would
+  // swallow the closing quote or bracket, or start in the middle of a token.
   result = result.split(/(`[^`]*`)/).map((segment, idx) =>
-    idx % 2 === 1 ? segment : segment.replace(/(?<![\w/~.$\\-])(\.[a-z][\w-]*\/(?:[^\s,;:)`]*[^\s,;:)`.!?])?)/gi, '`$1`')
+    idx % 2 === 1 ? segment : segment.replace(/(?<![\w/~.$\\"'<=-])(\.[a-z][\w-]*\/(?:[^\s,;:)`]*[^\s,;:)`.!?])?)/gi, '`$1`')
   ).join('')
 
   // Add backticks around common package names

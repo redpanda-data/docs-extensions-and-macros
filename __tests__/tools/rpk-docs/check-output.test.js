@@ -114,6 +114,13 @@ describe('generator output for valid help text (docs#2322 findings)', () => {
     expect(output).not.toContain('``')
   })
 
+  test('a dot-folder path after a quote, < or = is left alone', () => {
+    const source = 'Write to ".claude/skills" or \'.agents/skills\' or <.foo/bar>, or set path=.rpk/z'
+    const output = generate(source)
+    expect(output).toContain(source)
+    expect(checkDescription(source, output)).toEqual([])
+  })
+
   test('replacement rules count as applied in an indented list item', () => {
     const textTransformations = { replacements: [{ pattern: '\\bADP\\b', replacement: 'Agentic Data Plane', flags: 'g' }] }
     const source = 'Both modes:\n\n  - managed: the helper prints\n    the stored ADP API key.\n  - passthrough: ADP is not used.'
