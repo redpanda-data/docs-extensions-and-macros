@@ -261,6 +261,7 @@ async function run ({
   hooks = ['contentClassified', 'documentsConverted', 'navigationBuilt', 'beforePublish'],
   beforeNavigationBuilt,
   afterContentClassified,
+  siteUrl = 'https://docs.redpanda.com',
   // '<module>/<relative>' -> AsciiDoc source: the page holds it at
   // contentClassified and its converted HTML from documentsConverted on, as
   // in a real build.
@@ -274,7 +275,7 @@ async function run ({
   ]
   const catalog = makeCatalog({ pages, attachments, partials, components })
   const siteCatalog = { attributeFile: { 'page-valid-categories': VALID_CATEGORIES }, unpublishedPages: [], addFile: jest.fn() }
-  const playbook = { site: { url: 'https://docs.redpanda.com' } }
+  const playbook = { site: { url: siteUrl } }
 
   const savedEnv = { ...process.env }
   Object.assign(process.env, env)
@@ -609,7 +610,6 @@ describe('solutions-catalog: metadata fatals (documentsConverted)', () => {
     ['bad platform', { 'page-solution-platforms': 'mainframe' }, /page-solution-platforms contains unknown values: mainframe/],
     ['missing technologies', { 'page-solution-technologies': undefined }, /page-solution-technologies is required/],
     ['missing categories', { 'page-categories': undefined }, /page-categories is required/],
-    ['unknown category', { 'page-categories': 'Clients, Gaming' }, /page-categories contains unknown values: Gaming/],
     ['deprecated without superseded-by', { 'page-solution-status': 'deprecated' }, /page-solution-superseded-by is required when status is deprecated/],
     ['overview layout', { 'page-layout': 'default' }, /pages\/index\.adoc must set :page-layout: solution/],
     ['related doc not fully qualified', { 'page-solution-related-docs': 'consumer-offsets.adoc' }, /must be a fully qualified page ID/],
@@ -635,6 +635,16 @@ describe('solutions-catalog: metadata fatals (documentsConverted)', () => {
     expect(result.logger.warn.mock.calls.map((c) => c[0]).join('\n')).toMatch(/leaderboard: page-solution-related-docs entry "streaming:develop:nope\.adoc" does not resolve to a page/)
     await expect(run({ solutions: [solution()], config: { strict: true } })).rejects.toThrow(/streaming:develop:nope\.adoc" does not resolve to a page/)
     await expect(run({ solutions: [solution()], env: { SOLUTIONS_STRICT: 'true' } })).rejects.toThrow(/does not resolve to a page/)
+  })
+
+  test.each([
+    ['an unknown category', { 'page-categories': 'Clients, Gaming' }, /page-categories contains unknown values: Gaming/],
+    ['a category in technologies', { 'page-solution-technologies': 'Go, Schema Registry' }, /page-solution-technologies lists Schema Registry, which is a category; put it in page-categories instead/],
+  ])('%s warns by default and is fatal with strict', async (_name, attrs, rx) => {
+    const solution = () => makeSolution('leaderboard', { attrs })
+    const result = await run({ solutions: [solution()] })
+    expect(result.logger.warn.mock.calls.map((c) => c[0]).join('\n')).toMatch(rx)
+    await expect(run({ solutions: [solution()], config: { strict: true } })).rejects.toThrow(rx)
   })
 
   test('step layout must be solution-step', async () => {
@@ -1772,6 +1782,15 @@ describe('solutions-catalog: agent companion', () => {
     expect(core).toContain('`curl -sf https://docs.redpanda.com/solutions/leaderboard/agent-companion-part-1.md`')
   })
 
+  test('the download commands and links follow the playbook site URL', async () => {
+    const { solution, convert } = withSources(makeSolution('leaderboard'), 'leaderboard')
+    const { siteCatalog } = await run({ solutions: [solution], afterContentClassified: convert, siteUrl: 'https://preview.example/' })
+    const md = companionText(siteCatalog)
+    expect(md).toContain('`curl -sf https://preview.example/solutions/leaderboard/agent-companion-part-1.md`')
+    expect(md).toContain('(from [Build the leaderboard](https://preview.example/solutions/leaderboard/build-leaderboard/))')
+    expect(md).not.toContain('https://docs.redpanda.com/solutions/')
+  })
+
   test('a draft that is not built gets no companion', async () => {
     const { solution, convert } = withSources(makeSolution('leaderboard', { attrs: { 'page-solution-status': 'draft' } }), 'leaderboard')
     const { siteCatalog } = await run({ solutions: [solution], afterContentClassified: convert })
@@ -2426,7 +2445,6 @@ describe('solutions-catalog: authoring drift', () => {
     ['a description over 140 characters', { description: 'x'.repeat(141) }, /description is 141 characters; the landing card fits 140/],
     ['an everyday tool in technologies', { 'page-solution-technologies': 'Go, rpk, Docker Compose' }, /page-solution-technologies must not list rpk, Docker Compose/],
     ['Redpanda itself in technologies', { 'page-solution-technologies': 'Redpanda, Redpanda Console, Go' }, /must not list Redpanda, Redpanda Console/],
-    ['a category in technologies', { 'page-solution-technologies': 'Go, Schema Registry' }, /page-solution-technologies lists Schema Registry, which is a category; put it in page-categories instead/],
   ])('%s is fatal', async (_name, attrs, rx) => {
     await expect(run({ solutions: [makeSolution('leaderboard', { attrs })] })).rejects.toThrow(rx)
   })
