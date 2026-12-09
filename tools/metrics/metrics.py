@@ -530,7 +530,8 @@ def retire_overrides(path, redundant):
     tmp = f"{path}.tmp-{os.getpid()}"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(document, f, indent=2)
+            # Writers edit this file, so keep their characters as typed.
+            json.dump(document, f, indent=2, ensure_ascii=False)
             f.write("\n")
         os.replace(tmp, path)
     finally:
