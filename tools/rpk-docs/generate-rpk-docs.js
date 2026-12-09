@@ -922,7 +922,11 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       let j = i
       while (j < lines.length && lines[j].trim() !== '') j++
       const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
-      codeBlockStore.push(`\n[.no-copy]\n----\n${lines.slice(i, j).map(l => l.trimEnd()).join('\n')}\n----\n`)
+      const sample = lines.slice(i, j).map(l => l.trimEnd())
+      // An underline of exactly four dashes would close a ---- listing, so
+      // that sample goes in a literal block.
+      const fence = sample.some(l => l.trim() === '----') ? '....' : '----'
+      codeBlockStore.push(`\n[.no-copy]\n${fence}\n${sample.join('\n')}\n${fence}\n`)
       result.push('')
       result.push(placeholder)
       result.push('')
@@ -1776,6 +1780,10 @@ function wrapWholeEnumerations(text, isIdentifierCode) {
     // A capitalized word before the first item makes it part of a noun
     // phrase ("Display name, description, tags, `idle_timeout`").
     if (/[A-Z][a-z]*[ \t]+$/.test(whole.slice(Math.max(0, offset - 30), offset))) return run
+    // An article or determiner before the first item makes it a noun in
+    // a sentence ("updates the topic, `cleanup_policy`, and `retention_ms`
+    // values"), not a value.
+    if (/\b(?:the|a|an|this|that|these|those|its|your|each|every)[ \t]+$/i.test(whole.slice(Math.max(0, offset - 30), offset))) return run
     if (!wrap(items)) return run
     return parts.map((part, k) => (k % 2 === 0 && !isCode(part) ? `\`${part}\`` : part)).join('')
   })

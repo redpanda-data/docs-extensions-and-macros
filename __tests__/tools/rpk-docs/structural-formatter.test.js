@@ -267,6 +267,11 @@ describe('sample output', () => {
     expect(out).toContain('[.no-copy]\n----\nREALLOCATION FAILURE DETAILS\n============================\nPARTITION    REASON\nkafka/foo/1  Missing')
   })
 
+  test('puts a title underlined with exactly four dashes in a literal block', () => {
+    const out = render('Shows logs.\n\nJOBS\n----\nNAME    VALUE   STATE\nfoo     1       ok\n\nMore text here.')
+    expect(out).toBe('Shows logs.\n\n[.no-copy]\n....\nJOBS\n----\nNAME    VALUE   STATE\nfoo     1       ok\n....\n\nMore text here.')
+  })
+
   test('still splits an underlined section title', () => {
     const { sections } = parseDescriptionSections('Intro.\n\nFIELDS\n======\nSome prose here.')
     expect(Object.keys(sections)).toEqual(['FIELDS'])
@@ -321,5 +326,12 @@ describe('enumerations', () => {
   // rpk ai session update: "Display name" is a noun phrase
   test('leaves an item that a capitalized word modifies', () => {
     expect(formatDescription('Display name, description, tags, idle_timeout and at_rest_retention change', null)).toContain('Display name, description, tags, `idle_timeout`')
+  })
+
+  test('leaves a plain word that follows an article', () => {
+    expect(formatDescription('This updates the topic, cleanup_policy, and retention_ms values together.', null))
+      .toBe('This updates the topic, `cleanup_policy`, and `retention_ms` values together.')
+    expect(formatDescription('Requires the cluster, schema_registry, and pandaproxy_client sections.', null))
+      .toBe('Requires the cluster, `schema_registry`, and `pandaproxy_client` sections.')
   })
 })
