@@ -16,6 +16,7 @@ describe('getDeploymentType', () => {
     [{ 'env-docker': true }, 'Docker'],
     [{ 'env-cloud': true }, 'Redpanda Cloud'],
     [{ 'page-cloud': true }, 'Redpanda Cloud'],
+    [{ cloud: true }, 'Redpanda Cloud'],
   ])('maps %j to %s', (attrs, expected) => {
     expect(getDeploymentType(attrs)).toBe(expected)
   })
