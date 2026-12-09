@@ -85,6 +85,8 @@ function auditOverrides(args = {}) {
       surface: audit.surface,
       summary: audit.summary,
       cross_check: audit.cross_check || null,
+      // The ref the metrics inventory was read at. Other surfaces have none.
+      ...(audit.source_ref !== undefined ? { source_ref: audit.source_ref } : {}),
       manifest: audit.manifest,
       files_generated: args.output ? [args.output] : [],
       summary_text: `Classified ${audit.summary.total} override field(s) on the ${audit.surface} surface`

@@ -469,15 +469,17 @@ def split_audiences(paragraphs):
 def same_help_text(text, help_text):
     """Whether an override says what the help string says.
 
-    Spacing inside a paragraph does not count. Nor does one terminal period:
+    Spaces and tabs inside a line do not count. Nor does one terminal period:
     a help string takes none, so an override that was sent upstream would
-    otherwise never match. A paragraph break does count: text in two
-    paragraphs is not what a one-line help string says, and the overrides
-    audit offers it for upstreaming, so it must not be retired here.
+    otherwise never match. A line break does count, as it does in the
+    overrides audit (normalizeText in tools/overrides-audit/classify.js):
+    wrapped text or text in two paragraphs is not what a one-line help
+    string says, and the audit offers it for upstreaming, so it must not be
+    retired here.
     """
     def plain(value):
-        paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n", str(value).strip())]
-        return re.sub(r"(?<!\.)\.$", "", "\n\n".join(part for part in paragraphs if part))
+        lines = [re.sub(r"[ \t]+", " ", line).strip() for line in str(value).split("\n")]
+        return re.sub(r"(?<!\.)\.$", "", re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip())
     return plain(text) == plain(help_text)
 
 
