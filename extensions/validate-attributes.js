@@ -35,7 +35,7 @@ module.exports.register = function ({ config }) {
       if (!pageCategories) {
         // The taxonomy rules still check :page-topic-type:, as
         // `doc-tools check-metadata` does on the same page.
-        if (taxonomy) checkTaxonomy([], { taxonomy, categoryMap, page, report });
+        if (taxonomy) checkTaxonomy([], { taxonomy, categoryMap, page, report: isPastEol(page.asciidoc.attributes) ? eolReport : report });
         return;
       }
       let pageCategoryList = pageCategories.split(',').map(c => c.trim());

@@ -142,6 +142,13 @@ describe('validate-attributes with the taxonomy', () => {
     expect((await run([ok])).warn).toEqual([])
   })
 
+  test('a drifting page-topic-type on an end-of-life page with no categories is logged at debug', async () => {
+    const p = { src: { component: 'streaming', relative: 'h.adoc' }, asciidoc: { attributes: { 'page-topic-type': 'concepts', 'page-relative-src-path': 'h.adoc', 'page-is-past-eol': 'true' } } }
+    const lines = await run([p])
+    expect(lines.warn).toEqual([])
+    expect(lines.debug).toEqual(["page-topic-type 'concepts' should be the ID concept (1 page): streaming:h.adoc [end-of-life versions]"])
+  })
+
   test('without taxonomy.yml the behavior is unchanged and no authored copy is written', async () => {
     const p = page('Iceberg Topics, Security')
     const lines = await run([p], { taxonomy: null })
