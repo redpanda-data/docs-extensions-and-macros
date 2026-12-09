@@ -1816,7 +1816,8 @@ function formatDescription(desc, customTransformations = null, options = {}) {
   const rpkSubcommands = new Set([
     'ai', 'check', 'cloud', 'cluster', 'connect', 'container', 'debug',
     'generate', 'group', 'help', 'iotune', 'oxla', 'plugin', 'profile',
-    'redpanda', 'registry', 'security', 'shadow', 'topic', 'transform', 'version'
+    'redpanda', 'registry', 'security', 'shadow', 'topic', 'transform', 'version',
+    ...KNOWN_PLUGINS
   ])
 
   // Common prose words that indicate "rpk X" is NOT a command

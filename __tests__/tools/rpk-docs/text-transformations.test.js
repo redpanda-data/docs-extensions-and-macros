@@ -493,6 +493,11 @@ describe('a plugin named before a noun', () => {
     expect(out).not.toContain('`rpk` ai')
   })
 
+  test.each(['ai', 'check', 'connect', 'k8s', 'oxla'])('wraps rpk %s whole', (plugin) => {
+    expect(formatDescription(`The rpk ${plugin} settings are here.`, { replacements: [] }))
+      .toBe(`The \`rpk ${plugin}\` settings are here.`)
+  })
+
   test('a core subcommand before a noun still wraps rpk alone (control)', () => {
     expect(formatDescription('Manage rpk cloud authentications for details.', { replacements: [] }))
       .toBe('Manage `rpk` cloud authentications for details.')
