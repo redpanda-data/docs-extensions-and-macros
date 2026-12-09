@@ -991,6 +991,11 @@ automation
     const newTiming = options.inventory && !options.sourceRepo
       ? { ...timing, METRICS_INVENTORY: path.resolve(options.inventory) }
       : timing
+    // The generator rewrites the overrides file as its last step. Keep what it
+    // had, so a run that fails the schema check below leaves it as it was.
+    const overridesBefore = options.overrides && options.retireOverrides
+      ? fs.readFileSync(path.resolve(options.overrides))
+      : null
     runClusterDocs('metrics', newTag, options, newArgs, newTiming)
 
     // The generator cannot validate its own output (it is a Python script
@@ -1006,6 +1011,10 @@ automation
       for (const { file, problems } of checkedOutput.failures) {
         console.error(`❌ ${file} does not match its schema and was deleted:`)
         for (const problem of problems) console.error(`   ${problem}`)
+      }
+      if (overridesBefore) {
+        fs.writeFileSync(path.resolve(options.overrides), overridesBefore)
+        console.error(`${options.overrides} was put back as it was before the run.`)
       }
       console.error('The generator and the schema in docs-data/ disagree. Fix the one that is wrong; see tools/metrics/README.adoc for when the schema version changes.')
       process.exit(1)
