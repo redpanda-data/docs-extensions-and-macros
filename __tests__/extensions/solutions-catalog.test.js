@@ -2622,7 +2622,7 @@ describe('solutions-catalog: draft_downloads (preview only)', () => {
 })
 
 // The outcome diagram under the overview hero travels in the record as
-// { image, alt, description }, for the twin and for later catalog use.
+// { image, alt, title, description }, for the twin and for later catalog use.
 describe('solutions-catalog: outcome diagram', () => {
   const SVG = [
     '<?xml version="1.0"?>',
