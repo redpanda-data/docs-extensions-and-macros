@@ -100,4 +100,27 @@ describe('flag table', () => {
     expect(page).not.toContain('|legacy|channel')
     expect(page).toContain('|--mode |fast{vbar}slow |Global mode.')
   })
+
+  test('escapes a pipe in a valid value', async () => {
+    const tree = {
+      name: 'rpk',
+      description: 'Root command',
+      commands: [{
+        name: 'sep',
+        description: 'Set the separator.',
+        usage: 'rpk sep [flags]',
+        flags: [
+          { name: 'separator', type: 'string', description: 'Field separator', required: false, validValues: ['|', ','] }
+        ]
+      }],
+      global_flags: []
+    }
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rpk-valid-pipes-'))
+    await generateRpkDocs({ tree, outputDir: tmp, rpkVersion: 'test', pluginVersions: {} })
+    const page = fs.readFileSync(path.join(tmp, 'rpk-sep.adoc'), 'utf8')
+    fs.rmSync(tmp, { recursive: true, force: true })
+
+    expect(page).toContain('Valid values: `{vbar}`, `,`.')
+    expect(page).not.toContain('`|`')
+  })
 })
