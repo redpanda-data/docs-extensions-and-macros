@@ -2,14 +2,14 @@
  "_comment": "Mirror of the newest rpk snapshot in redpanda-data/docs (raw_tree only, every field kept). Read by __tests__/tools/rpk-docs/output-check-corpus.test.js together with rpk-overrides.json beside it, which mirrors docs-data/rpk-overrides.json. Refresh both with tools/rpk-docs/scripts/refresh-corpus-fixture.js. The scheduled rpk-output-check-live workflow fails when this falls more than one release behind docs main.",
  "source": {
   "repo": "redpanda-data/docs",
-  "snapshot": "docs-data/rpk-v26.3.1.json@6834578deec7f56d6852c3c71f76516829acfd3b",
-  "overrides": "docs-data/rpk-overrides.json@6834578deec7f56d6852c3c71f76516829acfd3b"
+  "snapshot": "docs-data/rpk-v26.3.1.json@028929c42fc106e8abfc98a34ff776430aa2dd07",
+  "overrides": "docs-data/rpk-overrides.json@028929c42fc106e8abfc98a34ff776430aa2dd07"
  },
  "rpk_version": "v26.3.1",
  "plugin_versions": {
-  "ai": "0.2.139",
+  "ai": "0.2.141",
   "check": "0.2.0",
-  "connect": "4.120.0",
+  "connect": "4.121.0",
   "k8s": "26.2.7"
  },
  "raw_tree": {
@@ -1403,7 +1403,7 @@
          {
           "name": "policy",
           "type": "strings",
-          "description": "any policy the decision was attributed to; a bare name also matches policies/<name> and guardrails/<name>, a value with a '/' is sent verbatim"
+          "description": "any policy the decision was attributed to; a bare name also matches policies/<name>, guardrails/<name> and refusals/<name>, a value with a '/' is sent verbatim"
          },
          {
           "name": "query",
@@ -2077,6 +2077,35 @@
         ]
        },
        {
+        "name": "effective",
+        "description": "List effective budgets for a principal",
+        "usage": "rpk ai budget effective [flags]",
+        "aliases": [],
+        "flags": [
+         {
+          "name": "principals",
+          "type": "stringArray",
+          "description": "Principals. (repeatable; protojson object; replaces the full list on update)"
+         },
+         {
+          "name": "all-providers",
+          "type": "bool",
+          "description": "All providers. (true when set; pass --all-providers=false to disable)"
+         },
+         {
+          "name": "filename",
+          "type": "string",
+          "description": "request as YAML or JSON, or - for stdin; flags override file values",
+          "shorthand": "f"
+         }
+        ],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
         "name": "get",
         "description": "Get a Budget",
         "usage": "rpk ai budget get NAME [flags]",
@@ -2160,6 +2189,70 @@
           "name": "direction",
           "type": "string",
           "description": "Unspecified is ascending. (one of: ascending, descending)"
+         }
+        ],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
+        "name": "principals",
+        "description": "List principals with budget data",
+        "usage": "rpk ai budget principals [flags]",
+        "aliases": [],
+        "flags": [
+         {
+          "name": "kind",
+          "type": "string",
+          "description": "Kind. (one of: agent, user)"
+         },
+         {
+          "name": "user-kind",
+          "type": "string",
+          "description": "User kind. (one of: person, service-account)"
+         },
+         {
+          "name": "name-contains",
+          "type": "string",
+          "description": "Name contains."
+         },
+         {
+          "name": "order-by",
+          "type": "string",
+          "description": "Order by. (one of: spend, name)"
+         },
+         {
+          "name": "direction",
+          "type": "string",
+          "description": "Direction. (one of: ascending, descending)"
+         },
+         {
+          "name": "page-size",
+          "type": "int32",
+          "description": "Page size."
+         },
+         {
+          "name": "page-token",
+          "type": "string",
+          "description": "Page token."
+         },
+         {
+          "name": "spend-window",
+          "type": "string",
+          "description": "Spend window. (one of: last-24h, last-7d, last-30d, month-to-date)"
+         },
+         {
+          "name": "team",
+          "type": "string",
+          "description": "Team."
+         },
+         {
+          "name": "filename",
+          "type": "string",
+          "description": "request as YAML or JSON, or - for stdin; flags override file values",
+          "shorthand": "f"
          }
         ],
         "commands": [],
@@ -9369,6 +9462,19 @@
         ]
        },
        {
+        "name": "url",
+        "description": "Print the URL under which the AI Gateway of the selected environment routes\nHTTP requests to a port of a sandbox. Only the URL goes to stdout.\n\nThe URL works when the sandbox's template exposes the port (sandbox-template\nupdate --expose) and the caller may send HTTP requests to the sandbox\n(Sandbox.http_ingress). Callers authenticate with a bearer token or an API\nkey; a public port needs no credentials. The command does not check either.",
+        "usage": "rpk ai sandbox url SANDBOX PORT [flags]",
+        "aliases": [],
+        "examples": "  rpai sandbox url dev 8080\n  curl -H \"Authorization: Bearer $TOKEN\" \"$(rpai sandbox url dev 8080)health\"",
+        "flags": [],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
         "name": "wake",
         "description": "Wake a sandbox that is at rest, and return after it runs again. Its\n/workspace and /tmp are as they were. Any command or file call wakes a\nsandbox too. This command only lists the sandbox's root directory, so it\nchanges nothing else.\n\nA sandbox rests after its idle timeout elapses without a command or file call,\nand there is no command to rest one sooner. A FAILED sandbox cannot wake:\ndelete it and create a new one.\n\nRequires `Sandbox.list_directory` on the sandbox.",
         "usage": "rpk ai sandbox wake SANDBOX [flags]",
@@ -9392,6 +9498,50 @@
           "name": "input",
           "type": "string",
           "description": "Read the content from this local file instead of stdin"
+         }
+        ],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       }
+      ],
+      "platforms": [
+       "linux",
+       "darwin"
+      ]
+     },
+     {
+      "name": "sandbox-settings",
+      "description": "Read or change the tenant's sandbox settings",
+      "usage": "rpk ai sandbox-settings [flags]",
+      "aliases": [],
+      "flags": [],
+      "commands": [
+       {
+        "name": "get",
+        "description": "Show the tenant's sandbox settings",
+        "usage": "rpk ai sandbox-settings get [flags]",
+        "aliases": [],
+        "flags": [],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
+        "name": "update",
+        "description": "Change the tenant's sandbox settings. Needs the sandbox settings update permission, an admin one.\n\n--allow-public-ports=true serves a template's PUBLIC ports to anyone, without authentication. With it off, a PUBLIC port is served as AUTHENTICATED.",
+        "usage": "rpk ai sandbox-settings update [flags]",
+        "aliases": [],
+        "examples": "  rpai sandbox-settings update --allow-public-ports=true",
+        "flags": [
+         {
+          "name": "allow-public-ports",
+          "type": "bool",
+          "description": "Serve PUBLIC ports without authentication (true or false)"
          }
         ],
         "commands": [],
@@ -9488,6 +9638,11 @@
           "name": "at-rest-retention",
           "type": "string",
           "description": "Optional. (Go duration, e.g. \"90s\", \"1h30m\")"
+         },
+         {
+          "name": "exposed-ports",
+          "type": "stringArray",
+          "description": "Optional. (repeatable; protojson object; replaces the full list on update)"
          },
          {
           "name": "filename",
@@ -9701,9 +9856,10 @@
        },
        {
         "name": "update",
-        "description": "Update a Sandbox template",
+        "description": "\n\nPorts: --expose PORT[:ACCESS] makes a port of the template's sandboxes\nreachable through the AI Gateway, ACCESS being authenticated (the default) or\npublic. --unexpose PORT closes it. Both are repeatable and change only the\nports they name; an exposed port that is exposed again keeps its wake setting.\nA public port is served without authentication only when the tenant setting\nallow_public_ports is on. Get the URL of a port with `rpai sandbox url`.",
         "usage": "rpk ai sandbox-template update NAME [flags]",
         "aliases": [],
+        "examples": "\n\n  # Expose port 8080 to authenticated callers, and 9000 to anyone\n  rpai sandbox-template update python --expose 8080 --expose 9000:public\n\n  # Close port 8080\n  rpai sandbox-template update python --unexpose 8080",
         "flags": [
          {
           "name": "etag",
@@ -9761,6 +9917,11 @@
           "description": "At least 1 hour and at most 365 days when included in the update mask. (Go duration, e.g. \"90s\", \"1h30m\")"
          },
          {
+          "name": "exposed-ports",
+          "type": "stringArray",
+          "description": "Replaces the stored ports when exposed_ports is in the update_mask. (repeatable; protojson object; replaces the full list on update)"
+         },
+         {
           "name": "filename",
           "type": "string",
           "description": "manifest to update from (YAML or JSON; \"-\" for stdin); flags override file values",
@@ -9780,6 +9941,16 @@
           "name": "update-mask",
           "type": "strings",
           "description": "override the inferred update mask with exactly these paths"
+         },
+         {
+          "name": "expose",
+          "type": "stringArray",
+          "description": "Expose a port, PORT or PORT:ACCESS with ACCESS authenticated or public (repeatable)"
+         },
+         {
+          "name": "unexpose",
+          "type": "stringArray",
+          "description": "Stop exposing a port (repeatable)"
          }
         ],
         "commands": [],
@@ -10712,6 +10883,368 @@
       ]
      },
      {
+      "name": "team",
+      "description": "Manage teams and their members",
+      "usage": "rpk ai team [flags]",
+      "aliases": [],
+      "flags": [],
+      "commands": [
+       {
+        "name": "create",
+        "description": "Create a team",
+        "usage": "rpk ai team create [flags]",
+        "aliases": [],
+        "flags": [
+         {
+          "name": "team.name",
+          "type": "string",
+          "description": "Name. (required)"
+         },
+         {
+          "name": "team.display-name",
+          "type": "string",
+          "description": "Display name."
+         },
+         {
+          "name": "team.description",
+          "type": "string",
+          "description": "Description."
+         },
+         {
+          "name": "team.tags",
+          "type": "stringArray",
+          "description": "Tags. (repeatable key=value; replaces the full map on update)"
+         },
+         {
+          "name": "filename",
+          "type": "string",
+          "description": "request as YAML or JSON, or - for stdin; flags override file values",
+          "shorthand": "f"
+         },
+         {
+          "name": "dry-run",
+          "type": "bool",
+          "description": "print the request that would be sent (with the computed update mask) and exit without calling the server"
+         }
+        ],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
+        "name": "delete",
+        "description": "Delete a team",
+        "usage": "rpk ai team delete [flags]",
+        "aliases": [],
+        "flags": [
+         {
+          "name": "name",
+          "type": "string",
+          "description": "Name. (required)"
+         },
+         {
+          "name": "etag",
+          "type": "string",
+          "description": "Etag."
+         },
+         {
+          "name": "allow-missing",
+          "type": "bool",
+          "description": "Allow missing. (true when set; pass --allow-missing=false to disable)"
+         },
+         {
+          "name": "filename",
+          "type": "string",
+          "description": "request as YAML or JSON, or - for stdin; flags override file values",
+          "shorthand": "f"
+         },
+         {
+          "name": "dry-run",
+          "type": "bool",
+          "description": "print the request that would be sent (with the computed update mask) and exit without calling the server"
+         }
+        ],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
+        "name": "get",
+        "description": "Inspect a team",
+        "usage": "rpk ai team get [flags]",
+        "aliases": [],
+        "flags": [
+         {
+          "name": "name",
+          "type": "string",
+          "description": "Name. (required)"
+         },
+         {
+          "name": "filename",
+          "type": "string",
+          "description": "request as YAML or JSON, or - for stdin; flags override file values",
+          "shorthand": "f"
+         }
+        ],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
+        "name": "list",
+        "description": "List teams",
+        "usage": "rpk ai team list [flags]",
+        "aliases": [],
+        "flags": [
+         {
+          "name": "page-size",
+          "type": "int32",
+          "description": "Page size."
+         },
+         {
+          "name": "page-token",
+          "type": "string",
+          "description": "Page token."
+         },
+         {
+          "name": "filter",
+          "type": "string",
+          "description": "Filter."
+         },
+         {
+          "name": "filename",
+          "type": "string",
+          "description": "request as YAML or JSON, or - for stdin; flags override file values",
+          "shorthand": "f"
+         }
+        ],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
+        "name": "member",
+        "description": "Manage team membership",
+        "usage": "rpk ai team member [flags]",
+        "aliases": [],
+        "flags": [],
+        "commands": [
+         {
+          "name": "add",
+          "description": "Add a team member",
+          "usage": "rpk ai team member add [flags]",
+          "aliases": [],
+          "flags": [
+           {
+            "name": "parent",
+            "type": "string",
+            "description": "Parent. (required)"
+           },
+           {
+            "name": "team-member.principal.entity-type",
+            "type": "string",
+            "description": "Entity type."
+           },
+           {
+            "name": "team-member.principal.entity-id",
+            "type": "string",
+            "description": "Entity id."
+           },
+           {
+            "name": "filename",
+            "type": "string",
+            "description": "request as YAML or JSON, or - for stdin; flags override file values",
+            "shorthand": "f"
+           },
+           {
+            "name": "dry-run",
+            "type": "bool",
+            "description": "print the request that would be sent (with the computed update mask) and exit without calling the server"
+           }
+          ],
+          "commands": [],
+          "platforms": [
+           "linux",
+           "darwin"
+          ]
+         },
+         {
+          "name": "batch-add",
+          "description": "Add multiple team members",
+          "usage": "rpk ai team member batch-add [flags]",
+          "aliases": [],
+          "flags": [
+           {
+            "name": "parent",
+            "type": "string",
+            "description": "Parent. (required)"
+           },
+           {
+            "name": "requests",
+            "type": "stringArray",
+            "description": "Requests. (repeatable; protojson object; replaces the full list on update; required)"
+           },
+           {
+            "name": "filename",
+            "type": "string",
+            "description": "request as YAML or JSON, or - for stdin; flags override file values",
+            "shorthand": "f"
+           },
+           {
+            "name": "dry-run",
+            "type": "bool",
+            "description": "print the request that would be sent (with the computed update mask) and exit without calling the server"
+           }
+          ],
+          "commands": [],
+          "platforms": [
+           "linux",
+           "darwin"
+          ]
+         },
+         {
+          "name": "list",
+          "description": "List team members",
+          "usage": "rpk ai team member list [flags]",
+          "aliases": [],
+          "flags": [
+           {
+            "name": "parent",
+            "type": "string",
+            "description": "Parent. (required)"
+           },
+           {
+            "name": "page-size",
+            "type": "int32",
+            "description": "Page size."
+           },
+           {
+            "name": "page-token",
+            "type": "string",
+            "description": "Page token."
+           },
+           {
+            "name": "filter",
+            "type": "string",
+            "description": "Filter."
+           },
+           {
+            "name": "filename",
+            "type": "string",
+            "description": "request as YAML or JSON, or - for stdin; flags override file values",
+            "shorthand": "f"
+           }
+          ],
+          "commands": [],
+          "platforms": [
+           "linux",
+           "darwin"
+          ]
+         },
+         {
+          "name": "remove",
+          "description": "Remove a team member",
+          "usage": "rpk ai team member remove [flags]",
+          "aliases": [],
+          "flags": [
+           {
+            "name": "name",
+            "type": "string",
+            "description": "Name. (required)"
+           },
+           {
+            "name": "filename",
+            "type": "string",
+            "description": "request as YAML or JSON, or - for stdin; flags override file values",
+            "shorthand": "f"
+           },
+           {
+            "name": "dry-run",
+            "type": "bool",
+            "description": "print the request that would be sent (with the computed update mask) and exit without calling the server"
+           }
+          ],
+          "commands": [],
+          "platforms": [
+           "linux",
+           "darwin"
+          ]
+         }
+        ],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       },
+       {
+        "name": "update",
+        "description": "Update a team",
+        "usage": "rpk ai team update NAME [flags]",
+        "aliases": [],
+        "flags": [
+         {
+          "name": "etag",
+          "type": "string",
+          "description": "Etag."
+         },
+         {
+          "name": "display-name",
+          "type": "string",
+          "description": "Display name."
+         },
+         {
+          "name": "description",
+          "type": "string",
+          "description": "Description."
+         },
+         {
+          "name": "tags",
+          "type": "stringArray",
+          "description": "Tags. (repeatable key=value; replaces the full map on update)"
+         },
+         {
+          "name": "filename",
+          "type": "string",
+          "description": "manifest to update from (YAML or JSON; \"-\" for stdin); flags override file values",
+          "shorthand": "f"
+         },
+         {
+          "name": "dry-run",
+          "type": "bool",
+          "description": "print the request that would be sent (with the computed update mask) and exit without calling the server"
+         },
+         {
+          "name": "clear",
+          "type": "strings",
+          "description": "field paths to clear (added to the update mask with the field unset), e.g. --clear guardrail"
+         },
+         {
+          "name": "update-mask",
+          "type": "strings",
+          "description": "override the inferred update mask with exactly these paths"
+         }
+        ],
+        "commands": [],
+        "platforms": [
+         "linux",
+         "darwin"
+        ]
+       }
+      ],
+      "platforms": [
+       "linux",
+       "darwin"
+      ]
+     },
+     {
       "name": "trace",
       "description": "Read the traces of agent runs and of calls only the AI gateway saw.\n\n'list' finds traces, 'get' prints one trace's summary and spans, 'span list'\nits spans alone, and 'span get' one span's content. Listing needs\ndataplane_adp_trace_list; reading a trace needs dataplane_adp_trace_get, and\nits content is redacted where you may not read it.",
       "usage": "rpk ai trace [flags]",
@@ -10898,7 +11431,7 @@
        },
        {
         "name": "create",
-        "description": "Create a trigger on <agent>, given as the agent id (my-agent) or its\nresource name (agents/my-agent).\n\nExactly one kind: the --teams-* flags register a Microsoft Teams entry point,\nthe --slack-* flags a Slack app, the --cron-* flags a schedule. The kind is\nimmutable afterwards.\n\nA Slack trigger's Request URL is empty on create. The channel bridge sets it\nlater for an enabled trigger. Read it with get -o yaml (`slack.request_url`)\nand paste it into the Slack app's Event Subscriptions.\n\n--teams-bridge picks which bridge reports a Teams trigger's messaging endpoint\nand health: legacy (the original) or channel. Leave it out to use the cluster's\ndefault. On a cluster that does not serve Teams through the channel bridge,\nnothing reports a channel trigger's endpoint or health, so both stay empty.\nThe channel bridge also needs the tenant admin's consent to the Microsoft Graph\npermissions `User.Read.All` and `Chat.Read.All`. Each Teams\nuser links their account before the agent answers them. Until the channel\nbridge is turned on for the cluster, the server refuses\n--teams-bridge=channel with `FAILED_PRECONDITION`.\n\nThe trigger id is assigned by the server unless --id names one. The full\nresource name is printed on success; the other verbs take it verbatim.",
+        "description": "Create a trigger on <agent>, given as the agent id (my-agent) or its\nresource name (agents/my-agent).\n\nExactly one kind: the --teams-* flags register a Microsoft Teams entry point,\nthe --slack-* flags a Slack app, the --cron-* flags a schedule. The kind is\nimmutable afterwards.\n\nA Slack trigger's Request URL is empty on create. The channel bridge sets it\nlater for an enabled trigger. Read it with get -o yaml (`slack.request_url`)\nand paste it into the Slack app's Event Subscriptions.\n\n--teams-bridge picks which bridge reports a Teams trigger's messaging endpoint\nand health: legacy (the original) or channel. Leave it out to use the cluster's\ndefault. On a cluster that does not serve Teams through the channel bridge,\nnothing reports a channel trigger's endpoint or health, so both stay empty.\nThe channel bridge also needs the tenant admin's consent to the Microsoft Graph\npermissions `User.Read.All`, `Chat.Read.All` and, for channel threads,\n`ChannelMessage.Read.All`. Each Teams user links their account before the\nagent answers them. Until the channel bridge is turned on for the\ncluster, the server refuses\n--teams-bridge=channel with `FAILED_PRECONDITION`.\n\nThe trigger id is assigned by the server unless --id names one. The full\nresource name is printed on success; the other verbs take it verbatim.",
         "usage": "rpk ai trigger create <agent> [flags]",
         "aliases": [],
         "flags": [
@@ -11066,7 +11599,7 @@
        },
        {
         "name": "update",
-        "description": "Update one trigger. <name> is the full resource name, for example\nagents/my-agent/triggers/t1a2b3c4.\n\nOnly the flags you pass are changed. --enabled=false pauses the trigger,\nkeeping its config and run history; --enabled=true resumes it from the next\nscheduled instant onward (no catch-up).\n\nThe kind is immutable. --cron-* flags apply only to a schedule trigger,\n--teams-* flags only to a Teams trigger, and --slack-* flags only to a Slack\ntrigger. To change kind, delete and recreate.\n\n--teams-bridge picks which bridge reports a Teams trigger's messaging endpoint\nand health: channel for the channel bridge, legacy for the original one. A\nmove to the other bridge clears both until that bridge reports them. After\n`trigger get -o yaml` shows `teams.messaging_endpoint` again, set\nit as the Azure Bot's messaging endpoint. On a cluster that does not serve\nTeams through the channel bridge, nothing reports a channel trigger's endpoint\nor health, so both stay empty. The channel bridge also needs the tenant\nadmin's consent to the Microsoft Graph permissions `User.Read.All`\nand `Chat.Read.All`. Each Teams user links their account before the\nagent answers them. Until the channel bridge is turned on for the\ncluster, the server refuses a move to channel with\n`FAILED_PRECONDITION`. A trigger already on it stays editable, and\nmoving back to legacy always works.",
+        "description": "Update one trigger. <name> is the full resource name, for example\nagents/my-agent/triggers/t1a2b3c4.\n\nOnly the flags you pass are changed. --enabled=false pauses the trigger,\nkeeping its config and run history; --enabled=true resumes it from the next\nscheduled instant onward (no catch-up).\n\nThe kind is immutable. --cron-* flags apply only to a schedule trigger,\n--teams-* flags only to a Teams trigger, and --slack-* flags only to a Slack\ntrigger. To change kind, delete and recreate.\n\n--teams-bridge picks which bridge reports a Teams trigger's messaging endpoint\nand health: channel for the channel bridge, legacy for the original one. A\nmove to the other bridge clears both until that bridge reports them. After\n`trigger get -o yaml` shows `teams.messaging_endpoint` again, set\nit as the Azure Bot's messaging endpoint. On a cluster that does not serve\nTeams through the channel bridge, nothing reports a channel trigger's endpoint\nor health, so both stay empty. The channel bridge also needs the tenant\nadmin's consent to the Microsoft Graph permissions `User.Read.All`,\n`Chat.Read.All` and, for channel threads, `ChannelMessage.Read.All`.\nEach Teams user links their account before the agent answers them. Until the\nchannel bridge is turned on for the cluster, the server refuses a move to\nchannel with\n`FAILED_PRECONDITION`. A trigger already on it stays editable, and\nmoving back to legacy always works.",
         "usage": "rpk ai trigger update <name> [flags]",
         "aliases": [],
         "flags": [

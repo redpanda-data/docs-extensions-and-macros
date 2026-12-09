@@ -36,10 +36,19 @@ describe('fixtureLag', () => {
     expect(fixtureLag({ rpk_version: 'v26.2.2', plugin_versions: { ai: '0.2.138', connect: '4.120.0', check: '0.2.0' } }, live, names)).toEqual([])
   })
 
+  test('plugin patch releases do not count as lag', () => {
+    expect(fixtureLag({ rpk_version: 'v26.3.1', plugin_versions: { ai: '0.2.127', connect: '4.119.3', check: '0.2.0' } }, live, names)).toEqual([])
+  })
+
+  test('a plugin two minor versions behind fails', () => {
+    expect(fixtureLag({ rpk_version: 'v26.3.1', plugin_versions: { ai: '0.2.139', connect: '4.118.5', check: '0.2.0' } }, live, names)).toEqual([
+      'rpk connect 4.118.5 is more than one minor release behind docs main (4.120.0)'
+    ])
+  })
+
   test('the frozen v26.2.2 fixture from DOC-2686 fails on its plugins', () => {
     expect(fixtureLag({ rpk_version: 'v26.2.2', plugin_versions: { ai: '0.2.100', connect: '4.106.0', k8s: '26.2.2' } }, live, names)).toEqual([
-      'rpk ai 0.2.100 is more than one release behind docs main (0.2.139)',
-      'rpk connect 4.106.0 is more than one release behind docs main (4.120.0)',
+      'rpk connect 4.106.0 is more than one minor release behind docs main (4.120.0)',
       'rpk check 0.2.0 is on docs main but not in the fixture'
     ])
   })

@@ -4,7 +4,8 @@
  * How far the rpk corpus fixture (__tests__/docs-data/rpk-snapshot.json) is
  * behind the newest snapshot in redpanda-data/docs. The corpus test is only
  * as good as the help text it runs on, so the scheduled live check fails
- * when the fixture falls more than one release behind.
+ * when the fixture falls more than one release behind: one rpk release, or
+ * one minor version of a plugin.
  */
 
 const semver = require('semver')
@@ -41,6 +42,20 @@ function withinOneRelease(fixtureVersion, liveVersion) {
 }
 
 /**
+ * A plugin's lag is counted in minor versions. Its patch releases skip
+ * numbers and reach docs main days apart (rpk ai went 0.2.137, 0.2.139,
+ * 0.2.141 in a week), so counting them would fail the check after every
+ * plugin update.
+ */
+function pluginWithinOneRelease(fixtureVersion, liveVersion) {
+  const minorOf = (v) => {
+    const c = clean(v)
+    return c ? `${semver.major(c)}.${semver.minor(c)}.0` : null
+  }
+  return withinOneRelease(minorOf(fixtureVersion), minorOf(liveVersion))
+}
+
+/**
  * @param {Object} fixture - The corpus fixture (rpk_version, plugin_versions)
  * @param {Object} live - The newest docs snapshot (rpk_version, plugin_versions)
  * @param {string[]} [names] - The docs-data file names, to count rpk releases between the two
@@ -60,8 +75,8 @@ function fixtureLag(fixture, live, names = []) {
     const had = (fixture.plugin_versions || {})[plugin]
     if (!had) {
       problems.push(`rpk ${plugin} ${version} is on docs main but not in the fixture`)
-    } else if (!withinOneRelease(had, version)) {
-      problems.push(`rpk ${plugin} ${had} is more than one release behind docs main (${version})`)
+    } else if (!pluginWithinOneRelease(had, version)) {
+      problems.push(`rpk ${plugin} ${had} is more than one minor release behind docs main (${version})`)
     }
   }
   return problems
