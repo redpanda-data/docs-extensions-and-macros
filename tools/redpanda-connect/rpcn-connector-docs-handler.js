@@ -270,14 +270,6 @@ function buildCleanOssData (connectorIndex) {
 }
 
 /**
- * Update whats-new.adoc with new release information
- * @param {Object} params - Parameters
- * @param {string} params.dataDir - Data directory path
- * @param {string} params.oldVersion - Old version string
- * @param {string} params.newVersion - New version string
- * @param {Object} params.binaryAnalysis - Binary analysis data
- */
-/**
  * True when newVersion has already shipped in these docs: Antora points at it
  * and the oldVersion-to-newVersion diff is committed. That happens when a run
  * is dispatched without a version after the release PR merged (for example by
@@ -292,6 +284,14 @@ function isAlreadyDocumented ({ dataDir, oldVersion, newVersion, latestDocumente
   return fs.existsSync(path.join(dataDir, `connect-diff-${oldVersion}_to_${newVersion}.json`))
 }
 
+/**
+ * Update whats-new.adoc with new release information
+ * @param {Object} params - Parameters
+ * @param {string} params.dataDir - Data directory path
+ * @param {string} params.oldVersion - Old version string
+ * @param {string} params.newVersion - New version string
+ * @param {Object} params.binaryAnalysis - Binary analysis data
+ */
 function updateWhatsNew ({ dataDir, oldVersion, newVersion, binaryAnalysis }) {
   try {
     const whatsNewPath = path.join(findRepoRoot(), 'modules/get-started/pages/whats-new.adoc')
