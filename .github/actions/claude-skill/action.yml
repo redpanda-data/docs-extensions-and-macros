@@ -132,8 +132,8 @@ inputs:
       us.anthropic.claude-fable-5 and
       us.anthropic.claude-haiku-4-5-20251001-v1:0 (the helper model set in
       ANTHROPIC_DEFAULT_HAIKU_MODEL below) work; global.* and bare
-      anthropic.* ids are rejected. An id that
-      is not on the allowlist returns 400 and the review silently never
+      anthropic.* ids are rejected. An id that is not on the allowlist
+      returns 403 (model_not_allowed) and the review silently never
       appears, so confirm the allowlist before changing this.
     required: false
     default: 'us.anthropic.claude-opus-5'
@@ -188,14 +188,17 @@ inputs:
     default: 'false'
   max_turns:
     description: >
-      Most turns one attempt may take (claude --max-turns). 50, down from
+      Most turns one attempt may take (claude --max-turns). 65, down from
       100 on 2026-12-07: ADP's cost analysis of 545 runs (Nov 19 to 26)
       found the passes that ran 80 to 100 turns cost $7 to $11 each, and a
-      review that needs more than 50 turns is usually retrying refused
-      tools. An attempt that hits the limit stops without a verdict, which
-      the aggregate reports as unavailable, never as a pass.
+      review that needs that many is usually retrying refused tools. Not
+      50: in a sample of 93 passes from 71 successful runs (Nov 16 to 26),
+      7 ran 52 to 61 turns and none ran more. An attempt that hits the
+      limit stops without a verdict, which the aggregate reports as
+      unavailable, never as a pass, and it is not retried: a second
+      attempt would spend the same turns again.
     required: false
-    default: '50'
+    default: '65'
 
 outputs:
   claude_failed:
@@ -1082,7 +1085,13 @@ runs:
           else
             why="failed (exit $rc)"
           fi
-          if (( $(remaining) >= MIN_RETRY_SECS )); then
+          # An attempt that hit --max-turns (exit 1, subtype error_max_turns)
+          # is not retried: the retry starts from scratch, so it would spend
+          # the same turns again and most likely end the same way.
+          if (( rc != 200 )) && [[ "$(jq -r '.subtype // empty' "$OUTPUT_DIR/claude-run.json" 2>/dev/null)" == "error_max_turns" ]]; then
+            echo "::warning::Claude run hit the ${MAX_TURNS}-turn limit — not retrying"
+            give_up "$rc"
+          elif (( $(remaining) >= MIN_RETRY_SECS )); then
             echo "::warning::Claude run $why, retrying once with $(remaining)s left"
             if attempt; then
               :

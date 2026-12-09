@@ -225,10 +225,13 @@ env:
   # gateway_model, which claude-skill also sets as the Sonnet and Opus
   # aliases, so the content-reviewer subagent runs on it too. Haiku stays on
   # the CLI's helper calls (ANTHROPIC_DEFAULT_HAIKU_MODEL in the action).
-  # The policy is the newest Sonnet: switch this to Sonnet 5.5
-  # (us.anthropic.claude-sonnet-5-5, if that is its gateway id) once the ADP
-  # gateway confirms it allows it. An id the gateway does not allow returns
-  # 400 and the review never appears, so confirm before changing it. The id
+  # The policy is the newest Sonnet. Sonnet 5.5 is
+  # us.anthropic.claude-sonnet-5-5, and the ADP gateway allows it through
+  # claude-code-provider-adp (checked 2026-12-09). The switch waits for one
+  # live review run on it, in its own PR, so a change in review quality isn't
+  # mixed up with the turn-limit change. An id the gateway does not allow
+  # returns 403 (model_not_allowed) and the review never appears, so confirm
+  # before changing it. The id
   # below works through claude-code-provider-adp: docs'
   # upstream-doc-strings.yml and the Nov 25 run on docs-team-standards#3057
   # called it through the same provider.
@@ -257,9 +260,12 @@ env:
     TOOLS: you can use Read, Grep, Glob, Skill, Agent, writes under your
     output directory, and the read-only gh commands (gh pr view, gh pr diff,
     gh pr list, gh pr checks, gh issue view, gh api), plus git status, pwd
-    and ls. Every other command is refused here: bash, python, npx, cat, wc,
-    head, sed and scripts such as style-lint.sh. Do not try them, and do not
-    try another way after a refusal: each try costs a turn. Where a skill
+    and ls. Simple read-only commands on files in the workspace (cat, head,
+    wc, grep, sed -n, plain git diff, git log and git show) also run, but the
+    Read and Grep tools do the same job. Refused here: python, npx, scripts
+    such as style-lint.sh, sed -i, find -exec, redirects, tee, chained
+    commands, and git flags that write a file (git diff --output=). Do not try them, and do not try
+    another way after a refusal: each try costs a turn. Where a skill
     says to run style-lint.sh, treat it as not run (exit 2): say so once in
     the findings and check those rules by reading.
 
@@ -1072,8 +1078,8 @@ jobs:
             ${{ env.REVIEW_GOAL }}
             HEADLESS MODE — you are running in CI with no human present.
             The PR's head is ALREADY checked out in the working directory:
-            do not run `gh pr checkout` or any git command other than
-            `git status` (they are refused here). Read files in place, use
+            do not run `gh pr checkout` or any git command that changes the
+            checkout or writes a file (they are refused here). Read files in place, use
             the Grep tool wherever pr-review says `git grep`, and use
             `gh pr diff` for the diff. On a PR with more than 300 changed
             files `gh pr diff` fails (HTTP 406): list the files with

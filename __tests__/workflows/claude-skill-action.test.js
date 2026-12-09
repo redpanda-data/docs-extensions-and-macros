@@ -202,11 +202,12 @@ describe('Run skill retry', () => {
       // With --output-format stream-json the CLI prints one event per line
       // and ends with the result event. With json it prints that object only.
       'case " $* " in *" stream-json "*) echo "{\\"type\\":\\"user\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"tool_result\\",\\"is_error\\":true,\\"content\\":\\"REFUSED\\"}]}}" ;; esac',
-      'echo "{\\"type\\":\\"result\\",\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"num_turns\\":$n,\\"duration_ms\\":1,\\"result\\":\\"SECRET\\"}"',
+      'subtype=success; [ "$outcome" = maxturns ] && subtype=error_max_turns',
+      'echo "{\\"type\\":\\"result\\",\\"subtype\\":\\"$subtype\\",\\"is_error\\":false,\\"num_turns\\":$n,\\"duration_ms\\":1,\\"result\\":\\"SECRET\\"}"',
       'case "$outcome" in',
       '  verdict) echo "{}" > "$OUTPUT_DIR/verdict.json" ;;',
       '  report) echo "notes" > "$OUTPUT_DIR/report.md" ;;',
-      '  fail) exit 1 ;;',
+      '  fail|maxturns) exit 1 ;;',
       '  failreport) echo "notes" > "$OUTPUT_DIR/report.md"; exit 1 ;;',
       'esac'
     ].join('\n')
@@ -235,6 +236,32 @@ describe('Run skill retry', () => {
     const lines = r.read('args').trim().split('\n')
     expect(lines).toHaveLength(2)
     for (const l of lines) expect(l).toMatch(/--max-turns 50(\s|$)/)
+  })
+
+  // claude -p exits 1 at --max-turns, with subtype error_max_turns. A
+  // retry starts from scratch and would spend the same turns again.
+  it('does not retry an attempt that hit the turn limit', () => {
+    const r = run('maxturns verdict')
+    expect(r.status).toBe(0)
+    expect(r.read('count').trim()).toBe('1')
+    expect(r.outputs.claude_failed).toBe('true')
+    expect(r.exists('out/verdict.json')).toBe(false)
+    expect(r.all).toMatch(/hit the 50-turn limit — not retrying/)
+    expect(r.all).not.toMatch(/retrying once/)
+  })
+
+  it('does not retry an attempt that hit the turn limit with trace on', () => {
+    const r = run('maxturns verdict', '20', { TRACE: 'true' })
+    expect(r.read('count').trim()).toBe('1')
+    expect(r.outputs.claude_failed).toBe('true')
+  })
+
+  it('still retries a failed exit that was not the turn limit', () => {
+    expect(run('fail verdict').read('count').trim()).toBe('2')
+  })
+
+  it('defaults to 65 turns', () => {
+    expect(action.inputs.max_turns.default).toBe('65')
   })
 
   describe('the ADP trace export', () => {
