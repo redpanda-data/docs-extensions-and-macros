@@ -2725,6 +2725,7 @@ describe('solutions-catalog: with the docs taxonomy', () => {
     const index = addedFile(result.siteCatalog, 'assets/data/doc-concepts.json')
     const graph = addedFile(result.siteCatalog, 'assets/data/solutions-graph.json')
     expect(index).toMatchObject({ version: 1, siteUrl: 'https://docs.redpanda.com', settings: graph.settings })
+    expect(index.latestVersions).toMatchObject({ streaming: '26.2', home: '' })
     expect(index.docs.map((d) => d.id)).toEqual(['streaming:develop:consumer-offsets.adoc', 'streaming:develop:pg.adoc', 'streaming:develop:unlisted.adoc'])
     expect(index.docs.find((d) => d.id === 'streaming:develop:pg.adoc')).toMatchObject({ title: 'pg.adoc', concepts: { 'stream-processing': 'direct', postgresql: 'direct' } })
     expect(index.solutions.map((x) => x.id)).toEqual(['leaderboard'])

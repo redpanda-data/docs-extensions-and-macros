@@ -149,15 +149,21 @@ function shouldRunNetworkChecks (setting, env = process.env, hasToken) {
   }
 }
 
+/** Each component's latest version, the only one whose pages get recommendations. */
+function latestVersions (contentCatalog) {
+  const latest = new Map()
+  for (const c of contentCatalog.getComponents() || []) {
+    latest.set(c.name, c.latest ? c.latest.version : (c.versions && c.versions[0] && c.versions[0].version))
+  }
+  return latest
+}
+
 /**
  * Doc pages that may receive page-related-solutions: published family pages in
  * the latest version of a product component, not a landing layout, not opted out.
  */
 function eligibleDocPages (contentCatalog) {
-  const latest = new Map()
-  for (const c of contentCatalog.getComponents() || []) {
-    latest.set(c.name, c.latest ? c.latest.version : (c.versions && c.versions[0] && c.versions[0].version))
-  }
+  const latest = latestVersions(contentCatalog)
   return contentCatalog.findBy({ family: 'page' }).filter((page) => {
     if (!page.out || !page.src || !page.asciidoc) return false
     if (EXCLUDED_DOC_COMPONENTS.includes(page.src.component)) return false
@@ -605,6 +611,7 @@ module.exports.register = function ({ config = {} }) {
         solutions: active,
         relationships: rel.entries,
         settings: { maxRelated: settings.maxRelated, minScore: settings.minScore },
+        latestVersions: Object.fromEntries(latestVersions(contentCatalog)),
         siteUrl,
         generatedAt,
       })

@@ -71,7 +71,12 @@ function showAt (root, rev, file) {
   return res.status === 0 ? res.stdout : null
 }
 
-/** The Antora component name for a page path: the nearest antora.yml above its modules/ directory. */
+/**
+ * The Antora component for a page path, `{ name, version }`, from the nearest
+ * antora.yml above its modules/ directory. `version` is the string Antora
+ * uses ('' for an unversioned component), or undefined when the file does not
+ * state one (no key, or `true`, which takes the version from the git ref).
+ */
 function componentOf (root, rev, dir) {
   const read = (rel) => (rev ? showAt(root, rev, rel) : (fs.existsSync(path.join(root, rel)) ? fs.readFileSync(path.join(root, rel), 'utf8') : null))
   const parts = dir ? dir.split('/') : []
@@ -80,7 +85,10 @@ function componentOf (root, rev, dir) {
     const text = read(rel)
     if (text === null) continue
     const data = yaml.load(text) || {}
-    if (data.name) return String(data.name)
+    if (!data.name) continue
+    const v = data.version
+    const version = v === null ? '' : (typeof v === 'string' || typeof v === 'number' ? String(v) : undefined)
+    return { name: String(data.name), version }
   }
   return null
 }
@@ -223,7 +231,7 @@ function edgesByPair (edges) {
  *
  * @returns {Array<{doc, title, url, appear, disappear, rerank}>} docs with a change only
  */
-function diffScorings ({ scope, docsByKey, solutionsById, base, head, taxonomy }) {
+function diffScorings ({ scope, docsByKey, solutionsById, base, head, taxonomy, headDocs = null, headSolutions = null }) {
   const baseShown = shownByDoc(base.edges)
   const headShown = shownByDoc(head.edges)
   const headEdges = edgesByPair(head.edges)
@@ -249,6 +257,13 @@ function diffScorings ({ scope, docsByKey, solutionsById, base, head, taxonomy }
     for (const [sid, e] of b) {
       if (h.has(sid)) continue
       const now = headEdges.get(`${key} ${sid}`)
+      // With no edge at HEAD, say why: the page or the solution is no longer
+      // scored there, or nothing is shared any more.
+      const gone = headDocs && !headDocs.has(key)
+        ? 'the page is deleted or no longer gets recommendations'
+        : headSolutions && !headSolutions.has(sid)
+          ? 'the solution is removed or no longer published'
+          : 'no shared concepts left'
       disappear.push({
         solution: sid,
         title: titleOf(sid),
@@ -257,8 +272,8 @@ function diffScorings ({ scope, docsByKey, solutionsById, base, head, taxonomy }
         scoreNow: now ? now.score : 0,
         provenance: e.provenance,
         shared: shared(e),
-        // Why it is not shown now: the build's own reason, or no signal left.
-        reason: now ? now.reason : 'no shared concepts left',
+        // Why it is not shown now: the build's own reason, or why there is no edge.
+        reason: now ? now.reason : gone,
       })
     }
     if (!appear.length && !disappear.length && !rerank.length) continue
@@ -294,17 +309,25 @@ function diffRecommendations ({ root, base, index, taxonomy, categoryMap = null 
     const [, dir = '', module, relative] = m
     const headContent = status === 'D' ? null : (fs.existsSync(path.join(root, file)) ? fs.readFileSync(path.join(root, file), 'utf8') : null)
     const baseContent = status === 'A' ? null : showAt(root, mergeBase, file)
-    const component = componentOf(root, null, dir) || componentOf(root, mergeBase, dir)
-    if (!component) {
+    const descriptor = componentOf(root, null, dir) || componentOf(root, mergeBase, dir)
+    if (!descriptor) {
       skipped.push({ file, reason: 'no antora.yml above it, so its component is unknown' })
       continue
     }
+    const component = descriptor.name
     const isSolution = [baseContent, headContent].some((c) => c !== null && isSolutionPage(headerAttributes(c)))
     if (isSolution) {
       changedSolutions.push({ file, id: module, baseContent, headContent })
       continue
     }
     if (relative !== 'index.adoc' && component === 'solutions') continue // a solution step page: no facets
+    // The build scores only the latest version of a component, and page keys
+    // carry no version, so a page on another version must not stand in for it.
+    const latest = published.latestVersions[component]
+    if (latest !== undefined && descriptor.version !== undefined && descriptor.version !== latest) {
+      skipped.push({ file, reason: `it is in ${component} ${descriptor.version || '(unversioned)'}, and only the latest version (${latest || 'unversioned'}) gets recommendations` })
+      continue
+    }
     changedDocs.push({ file, key: `${component}:${module}:${relative}`, component, baseContent, headContent })
   }
 
@@ -347,7 +370,7 @@ function diffRecommendations ({ root, base, index, taxonomy, categoryMap = null 
   const headScore = scope.size ? score(headWorld) : { edges: [] }
   const allSolutions = new Map([...baseWorld.solutions, ...headWorld.solutions])
   const allDocs = new Map([...baseWorld.docs, ...headWorld.docs])
-  const docs = diffScorings({ scope, docsByKey: allDocs, solutionsById: allSolutions, base: baseScore, head: headScore, taxonomy })
+  const docs = diffScorings({ scope, docsByKey: allDocs, solutionsById: allSolutions, base: baseScore, head: headScore, taxonomy, headDocs: headWorld.docs, headSolutions: headWorld.solutions })
 
   const solutionErrors = changedSolutions.flatMap((c) => {
     const s = headWorld.solutions.get(c.id)

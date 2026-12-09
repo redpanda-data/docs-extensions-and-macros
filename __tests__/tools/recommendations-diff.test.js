@@ -53,9 +53,10 @@ const INDEX_DOCS = [
   docEntry('streaming:develop:capture.adoc', ['Change data capture', 'PostgreSQL']),
 ]
 
-const makeIndex = ({ solutions = SOLUTIONS, docs = INDEX_DOCS } = {}) => JSON.parse(JSON.stringify(recsIndex.buildDocConceptsIndex({
+const makeIndex = ({ solutions = SOLUTIONS, docs = INDEX_DOCS, latestVersions } = {}) => JSON.parse(JSON.stringify(recsIndex.buildDocConceptsIndex({
   docs,
   solutions,
+  latestVersions,
   relationships: [],
   settings: { maxRelated: 3, minScore: 0.6 },
   siteUrl: 'https://docs.redpanda.com',
@@ -168,6 +169,36 @@ describe('recommendations-diff: Product Docs pages', () => {
     expect(fs.readFileSync(summary, 'utf8')).toMatch(/No change to the recommendations shown on any page\. Checked 1 changed doc page\(s\) and 0 changed solution\(s\)/)
   })
 
+  test('a deleted page loses its recommendation because the page is gone, not for lack of shared concepts', async () => {
+    const root = makeRepo(
+      { 'antora.yml': DOCS_ANTORA, 'modules/manage/pages/dr.adoc': page('DR', 'Disaster recovery, Replication') },
+      { 'modules/manage/pages/dr.adoc': null },
+    )
+    const { result, stdout } = await cli({ changed: 'main', root, index: writeIndex(), taxonomy: TAXONOMY_FILE })
+    expect(result.docs).toEqual([expect.objectContaining({
+      doc: 'streaming:manage:dr.adoc',
+      disappear: [expect.objectContaining({ solution: 'dr', scoreNow: 0, reason: 'the page is deleted or no longer gets recommendations' })],
+    })])
+    expect(stdout).not.toMatch(/no shared concepts left/)
+  })
+
+  test('a page on a version that is not the latest is skipped, not scored as the latest page', async () => {
+    const files = [
+      { 'antora.yml': 'name: streaming\nversion: 25.3\n', 'modules/manage/pages/dr.adoc': page('DR', 'Disaster recovery, Replication') },
+      { 'modules/manage/pages/dr.adoc': page('DR', 'Disaster recovery') },
+    ]
+    const index = writeIndex(makeIndex({ latestVersions: { streaming: '26.2' } }))
+    const { result, stdout } = await cli({ changed: 'main', root: makeRepo(...files), index, taxonomy: TAXONOMY_FILE })
+    expect(result.changed.docs).toEqual([])
+    expect(result.docs).toEqual([])
+    expect(result.skipped).toEqual([{ file: 'modules/manage/pages/dr.adoc', reason: 'it is in streaming 25.3, and only the latest version (26.2) gets recommendations' }])
+    expect(stdout).toMatch(/^NOTE {4}modules\/manage\/pages\/dr\.adoc: it is in streaming 25\.3/m)
+    // Control: the same change on the latest version is scored.
+    const latest = await cli({ changed: 'main', root: makeRepo({ ...files[0], 'antora.yml': DOCS_ANTORA }, files[1]), index, taxonomy: TAXONOMY_FILE })
+    expect(latest.result.skipped).toEqual([])
+    expect(latest.result.docs.map((d) => d.doc)).toEqual(['streaming:manage:dr.adoc'])
+  })
+
   test('a new page is scored from its header; an excluded component and partials are skipped', async () => {
     const root = makeRepo(
       { 'antora.yml': DOCS_ANTORA, 'labs/antora.yml': 'name: labs\n' },
@@ -212,6 +243,19 @@ describe('recommendations-diff: solution overviews (redpanda-solutions)', () => 
     expect(result.docs).toEqual([expect.objectContaining({
       doc: 'streaming:develop:capture.adoc',
       disappear: [expect.objectContaining({ solution: 'cdc', score: 0.6, scoreNow: 0.3 })],
+    })])
+  })
+
+  test('a solution that becomes an unpublished draft disappears because it is no longer published', async () => {
+    const facets = { useCases: 'Change data capture', technologies: 'PostgreSQL', categories: 'Iceberg Topics' }
+    const root = makeRepo(
+      { 'antora.yml': 'name: solutions\n', 'modules/cdc/pages/index.adoc': overview('Solution cdc', facets) },
+      { 'modules/cdc/pages/index.adoc': overview('Solution cdc', { ...facets, status: 'draft' }) },
+    )
+    const { result } = await cli({ changed: 'main', root, index: writeIndex(), taxonomy: TAXONOMY_FILE })
+    expect(result.docs).toEqual([expect.objectContaining({
+      doc: 'streaming:develop:capture.adoc',
+      disappear: [expect.objectContaining({ solution: 'cdc', scoreNow: 0, reason: 'the solution is removed or no longer published' })],
     })])
   })
 

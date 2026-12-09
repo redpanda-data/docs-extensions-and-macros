@@ -16,6 +16,7 @@
  *              concept IDs, and the explicit related docs
  *   relationships  the approved and rejected relationships.yml entries
  *   settings   max_related and min_score as the build applied them
+ *   latestVersions  each component's latest version, the only one scored
  *
  * A concept set is { <concept ID>: 'direct'|'implied' }, the weights of
  * concepts.js, in the order the build derived them: the order decides the
@@ -45,15 +46,17 @@ function conceptsFromJson (json) {
  * @param {Array<Object>} input.solutions - validated records, as passed to computeRelatedSolutions
  * @param {Array<Object>} input.relationships - resolved approved/rejected entries
  * @param {{maxRelated: number, minScore: number}} input.settings
+ * @param {Object<string, string>} [input.latestVersions] - component name -> latest version
  * @param {string} [input.siteUrl]
  * @param {string} [input.generatedAt]
  */
-function buildDocConceptsIndex ({ docs, solutions, relationships, settings, siteUrl = '', generatedAt = new Date().toISOString() }) {
+function buildDocConceptsIndex ({ docs, solutions, relationships, settings, latestVersions = {}, siteUrl = '', generatedAt = new Date().toISOString() }) {
   return {
     version: INDEX_VERSION,
     generatedAt,
     siteUrl,
     settings: { maxRelated: settings.maxRelated, minScore: settings.minScore },
+    latestVersions: Object.fromEntries(Object.entries(latestVersions).filter(([, v]) => v !== undefined && v !== null).map(([name, v]) => [name, String(v)]).sort(([a], [b]) => a.localeCompare(b))),
     docs: docs
       .filter((d) => d.concepts)
       .map((d) => ({ id: d.key, title: d.title || '', url: d.url || '', deployment: d.deployment || '', concepts: conceptsToJson(d.concepts) }))
@@ -109,7 +112,7 @@ function docFromJson (d) {
  * Read a published index back into computeRelatedSolutions inputs.
  *
  * @param {Object} json - parsed doc-concepts.json
- * @returns {{docs: Array<Object>, solutions: Array<Object>, relationships: Array<Object>, settings: {maxRelated: number, minScore: number}, generatedAt: string, siteUrl: string}}
+ * @returns {{docs: Array<Object>, solutions: Array<Object>, relationships: Array<Object>, settings: {maxRelated: number, minScore: number}, latestVersions: Object<string, string>, generatedAt: string, siteUrl: string}}
  * @throws {Error} when it is not an index this code can read
  */
 function readDocConceptsIndex (json) {
@@ -122,6 +125,7 @@ function readDocConceptsIndex (json) {
     solutions: json.solutions.map(solutionFromJson),
     relationships: (json.relationships || []).map((r) => ({ ...r })),
     settings: { maxRelated: json.settings.maxRelated, minScore: json.settings.minScore },
+    latestVersions: json.latestVersions || {},
     generatedAt: json.generatedAt,
     siteUrl: json.siteUrl,
   }
