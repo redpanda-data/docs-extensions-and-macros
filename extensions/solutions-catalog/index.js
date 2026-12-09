@@ -80,8 +80,8 @@ const DEFAULTS = Object.freeze({
   // owner/name is not published unless a playbook says the repository is public.
   publicRepo: false,
   // Findings about Product Docs pages (a related doc that no longer resolves, a
-  // fragment that matches no id there) warn by default, because those pages
-  // change in other repositories and the site build would fail on someone
+  // fragment that matches no id there) and about the category list warn by
+  // default, because those pages and that list change in other repositories and the site build would fail on someone
   // else's merge. The solutions repository's CI sets strict to make them fatal.
   strict: false,
 })

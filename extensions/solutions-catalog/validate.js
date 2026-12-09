@@ -374,7 +374,8 @@ function buildAlongFindings (record, { fullIncludes = [] } = {}) {
  * @param {(key: string) => Array<string>} [ctx.cloudTwinsOf] - Cloud pages that single-source a doc
  * @param {boolean} [ctx.strict] - when false (the default), a finding about a page
  *   outside the solutions component (a related doc that does not resolve, a
- *   fragment that matches no id there) is a warning, so a change merged in
+ *   fragment that matches no id there) or about the category list, which
+ *   lives in the docs repository, is a warning, so a change merged in
  *   another repository cannot fail the site build. The solutions repository's
  *   own CI turns this on.
  * @returns {{errors: Array<string>, warnings: Array<string>}}
@@ -416,11 +417,14 @@ function validateSolution (record, { categoryMap, facetVocab, resolveDoc, soluti
   if (denied.length) {
     err(`page-solution-technologies must not list ${denied.join(', ')}: it names what a reader needs beyond Redpanda and its everyday tools (other systems, languages, formats, and separately deployed products such as Redpanda Connect)`)
   }
+  // valid-categories.yml lives in the docs repository, so a finding that
+  // depends on it is a warning unless strict.
+  const reportCategory = strict ? err : warn
   if (categoryMap) {
     const categoryNames = new Map([...categoryMap.categories, ...categoryMap.subcategories].map((c) => [c.toLowerCase(), c]))
     const asCategory = record.technologies.filter((t) => categoryNames.has(t.toLowerCase()) && !denied.includes(t) && !PRODUCT_TECHNOLOGIES.includes(t.toLowerCase()))
     if (asCategory.length) {
-      err(`page-solution-technologies lists ${asCategory.join(', ')}, which ${asCategory.length === 1 ? 'is a category' : 'are categories'}; put ${asCategory.length === 1 ? 'it' : 'them'} in page-categories instead`)
+      reportCategory(`page-solution-technologies lists ${asCategory.join(', ')}, which ${asCategory.length === 1 ? 'is a category' : 'are categories'}; put ${asCategory.length === 1 ? 'it' : 'them'} in page-categories instead`)
     }
   }
 
@@ -440,11 +444,12 @@ function validateSolution (record, { categoryMap, facetVocab, resolveDoc, soluti
     warn(`page-solution-superseded-by "${record.supersededBy}" is not a solution in this build`)
   }
 
-  // Categories: fatal if any value is unknown; parents are added
+  // Categories: an unknown value is fatal with strict, a warning without it,
+  // and dropped either way; parents are added
   if (!record.categoriesRaw.length) err('page-categories is required')
   else if (categoryMap) {
     const { categories, invalid } = normalizeCategories(record.categoriesRaw, categoryMap)
-    if (invalid.length) err(`page-categories contains unknown values: ${invalid.join(', ')}. See shared/modules/ROOT/partials/valid-categories.yml`)
+    if (invalid.length) reportCategory(`page-categories contains unknown values: ${invalid.join(', ')}. See shared/modules/ROOT/partials/valid-categories.yml`)
     record.categories = categories
   }
   // The landing page's Category facet: what the author wrote, at leaf level.
