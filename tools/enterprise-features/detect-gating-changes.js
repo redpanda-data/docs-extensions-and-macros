@@ -335,11 +335,13 @@ function restrictedValueChanges (lines, enterpriseNames) {
   return [...found].sort()
 }
 
-// A call to one of the two functions every inline license check goes through.
-const LICENSE_CHECK_CALL = /\b(?:check_license\s*\(|should_sanction\s*\(\s*\))/
+// A call to one of the functions every inline license check goes through.
+// `check_licence` is the same helper under its British spelling.
+const LICENSE_CHECK_CALL = /\b(?:check_licen[sc]e\s*\(|should_sanction\s*\(\s*\))/
 // Their declarations and definitions (`void check_license(...)`,
-// `bool feature_table::should_sanction() const {`) are not checks.
-const LICENSE_CHECK_DECL = /^\s*(?:(?:static|inline|virtual)\s+)*(?:void|bool)\s+[\w:]*(?:check_license|should_sanction)\s*\(/
+// `[[nodiscard]] bool feature_table::should_sanction() const {`) are not
+// checks.
+const LICENSE_CHECK_DECL = /^\s*(?:(?:\[\[[^\]]*\]\]|static|inline|virtual|constexpr|friend)\s+)*(?:void|bool)\s+[\w:]*(?:check_licen[sc]e|should_sanction)\s*\(/
 
 /**
  * Whether a file under src/v can hold an inline license check that ships:
@@ -356,7 +358,8 @@ function isLicenseCheckSource (path) {
  * Net inline license checks added to or removed from one file: the number of
  * added lines that call `check_license(...)` or `should_sanction()`, less the
  * number of removed ones. Counting the net means a call that moves within the
- * file, or is reformatted, is not reported. Comment lines are skipped.
+ * file, or is reformatted, is not reported. Comment lines and trailing
+ * comments are skipped.
  * @returns {number} above zero when checks were added, below when removed
  */
 function inlineLicenseCheckChange (lines) {
@@ -364,8 +367,9 @@ function inlineLicenseCheckChange (lines) {
   for (const line of lines) {
     const sign = line[0]
     if (sign !== '+' && sign !== '-') continue
-    const body = line.slice(1)
-    if (/^\s*(?:\/\/|\*|\/\*)/.test(body)) continue
+    if (/^\s*(?:\/\/|\*|\/\*)/.test(line.slice(1))) continue
+    // A trailing comment that names the function is not a call.
+    const body = line.slice(1).replace(/\s*\/\/.*$/, '')
     if (!LICENSE_CHECK_CALL.test(body) || LICENSE_CHECK_DECL.test(body)) continue
     net += sign === '+' ? 1 : -1
   }

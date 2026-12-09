@@ -683,6 +683,15 @@ describe('detectGatingChanges: inline license checks', () => {
     ]))).toEqual([['inline-license-check-added', 'src/v/cluster/topics_frontend.cc']])
   })
 
+  test('the British spelling check_licence is a check too', () => {
+    expect(kinds(fileDiff(SERVICE, [
+      '+    check_licence(rq);'
+    ]))).toEqual([['inline-license-check-added', SERVICE]])
+    expect(kinds(fileDiff(SERVICE, [
+      '+void check_licence(const request_t& rq) {'
+    ]))).toEqual([])
+  })
+
   test('a removed check is reported', () => {
     const findings = detectGatingChanges(fileDiff(SERVICE, ['-    utils::check_license(_feature_table.local());']))
     expect(findings.map((f) => f.change_kind)).toEqual(['inline-license-check-removed'])
@@ -718,6 +727,23 @@ describe('detectGatingChanges: inline license checks', () => {
     expect(kinds(fileDiff('src/v/redpanda/admin/server.h', [
       '+    void check_license(const ss::sstring& msg) const;'
     ]))).toEqual([])
+  })
+
+  test('a declaration behind an attribute or specifier is not a check', () => {
+    expect(kinds(fileDiff('src/v/features/feature_table.h', [
+      '+    [[nodiscard]] bool should_sanction() const;',
+      '+    constexpr bool should_sanction() const;',
+      '+    friend void check_license(const feature_table& ft);'
+    ]))).toEqual([])
+  })
+
+  test('a trailing comment that names the function is not a check', () => {
+    expect(kinds(fileDiff(SERVICE, [
+      '+    int x = 1; // check_license(ft) is done by the caller'
+    ]))).toEqual([])
+    expect(kinds(fileDiff(SERVICE, [
+      '+    utils::check_license(_feature_table.local()); // throws without a license'
+    ]))).toEqual([['inline-license-check-added', SERVICE]])
   })
 
   test('tests and files outside src/v are not read', () => {
