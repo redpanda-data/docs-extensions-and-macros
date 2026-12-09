@@ -72,4 +72,32 @@ describe('flag table', () => {
     expect(page).not.toMatch(/--node-id[^\n]*Default/)
     expect(page).toMatch(/\|--all \|bool \|Every logger\.\n/)
   })
+
+  // A pflag Value can report a type such as legacy|channel. Unescaped, the
+  // pipe starts an extra cell and Asciidoctor drops the incomplete row.
+  test('escapes a pipe in a flag type', async () => {
+    const tree = {
+      name: 'rpk',
+      description: 'Root command',
+      commands: [{
+        name: 'bridge',
+        description: 'Set the bridge.',
+        usage: 'rpk bridge [flags]',
+        flags: [
+          { name: 'teams-bridge', type: 'legacy|channel', description: 'Bridge to use', required: false }
+        ]
+      }],
+      global_flags: [
+        { name: 'mode', type: 'fast|slow', description: 'Global mode' }
+      ]
+    }
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'rpk-type-pipes-'))
+    await generateRpkDocs({ tree, outputDir: tmp, rpkVersion: 'test', pluginVersions: {} })
+    const page = fs.readFileSync(path.join(tmp, 'rpk-bridge.adoc'), 'utf8')
+    fs.rmSync(tmp, { recursive: true, force: true })
+
+    expect(page).toContain('|--teams-bridge |legacy{vbar}channel |Bridge to use.')
+    expect(page).not.toContain('|legacy|channel')
+    expect(page).toContain('|--mode |fast{vbar}slow |Global mode.')
+  })
 })
