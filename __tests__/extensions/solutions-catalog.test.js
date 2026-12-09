@@ -255,6 +255,7 @@ async function run ({
   hooks = ['contentClassified', 'documentsConverted', 'navigationBuilt', 'beforePublish'],
   beforeNavigationBuilt,
   afterContentClassified,
+  siteUrl = 'https://docs.redpanda.com',
   // '<module>/<relative>' -> AsciiDoc source: the page holds it at
   // contentClassified and its converted HTML from documentsConverted on, as
   // in a real build.
@@ -268,7 +269,7 @@ async function run ({
   ]
   const catalog = makeCatalog({ pages, attachments, partials, components })
   const siteCatalog = { attributeFile: { 'page-valid-categories': VALID_CATEGORIES }, unpublishedPages: [], addFile: jest.fn() }
-  const playbook = { site: { url: 'https://docs.redpanda.com' } }
+  const playbook = { site: { url: siteUrl } }
 
   const savedEnv = { ...process.env }
   Object.assign(process.env, env)
@@ -1764,6 +1765,15 @@ describe('solutions-catalog: agent companion', () => {
     const core = companionCall(siteCatalog).contents.toString('utf8')
     expect(core).not.toContain('## Design contract')
     expect(core).toContain('`curl -sf https://docs.redpanda.com/solutions/leaderboard/agent-companion-part-1.md`')
+  })
+
+  test('the download commands and links follow the playbook site URL', async () => {
+    const { solution, convert } = withSources(makeSolution('leaderboard'), 'leaderboard')
+    const { siteCatalog } = await run({ solutions: [solution], afterContentClassified: convert, siteUrl: 'https://preview.example/' })
+    const md = companionText(siteCatalog)
+    expect(md).toContain('`curl -sf https://preview.example/solutions/leaderboard/agent-companion-part-1.md`')
+    expect(md).toContain('(from [Build the leaderboard](https://preview.example/solutions/leaderboard/build-leaderboard/))')
+    expect(md).not.toContain('https://docs.redpanda.com/solutions/')
   })
 
   test('a draft that is not built gets no companion', async () => {
