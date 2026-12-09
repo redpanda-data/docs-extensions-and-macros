@@ -20,7 +20,7 @@ function getDeploymentType (attributes) {
   if (attributes['env-kubernetes']) return 'Kubernetes'
   if (attributes['env-linux']) return 'Linux'
   if (attributes['env-docker']) return 'Docker'
-  if (attributes['env-cloud'] || attributes['page-cloud']) return 'Redpanda Cloud'
+  if (attributes['env-cloud'] || attributes['page-cloud'] || attributes.cloud) return 'Redpanda Cloud'
   return ''
 }
 
