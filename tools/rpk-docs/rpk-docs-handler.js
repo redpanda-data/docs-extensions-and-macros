@@ -2034,7 +2034,8 @@ function enrichPluginTreeWithFlags(node, execHelp) {
   }
   walk(node, [node.name])
   if (pluginGlobals && pluginGlobals.length > 0 && (!node.flags || node.flags.length === 0)) {
-    node.flags = pluginGlobals
+    // Marked so the diff can tell them from flags rpk defines on the root
+    node.flags = pluginGlobals.map(f => ({ ...f, plugin_global: true }))
     enriched++
   }
   return enriched

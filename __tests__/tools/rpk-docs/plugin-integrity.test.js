@@ -25,6 +25,7 @@ const {
 } = require('../../../tools/rpk-docs/rpk-docs-handler.js')
 const { rpkInterceptNote } = require('../../../tools/rpk-docs/generate-rpk-docs.js')
 const { isRpkOwnedPluginPath } = require('../../../tools/rpk-docs/known-plugins.js')
+const { generateRpkDiff } = require('../../../tools/rpk-docs/report-delta.js')
 
 // rpk k8s from the v26.3.1 raw_tree, reduced to names, flags and types
 const K8S_NODE = { name: 'k8s', commands: [{ name: 'install', flags: [{ name: 'force', type: 'bool' }, { name: 'plugin-version', type: 'string' }] }, { name: 'multicluster', commands: [{ name: 'bootstrap', flags: [{ name: 'context', type: 'strings' }, { name: 'kubeconfig', type: 'string' }, { name: 'namespace', type: 'string' }] }, { name: 'bundle', flags: [{ name: 'output', shorthand: 'o', type: 'string' }, { name: 'verbose', shorthand: 'v', type: 'bool' }] }, { name: 'status', flags: [{ name: 'context', type: 'strings' }] }] }, { name: 'uninstall', flags: [{ name: 'force', type: 'bool' }, { name: 'include-shadowed', type: 'bool' }] }, { name: 'upgrade', flags: [{ name: 'no-confirm', type: 'bool' }] }, { name: 'version' }] }
@@ -163,6 +164,40 @@ describe('introducedInVersion for rpk-owned plugin commands', () => {
     expect(commands['rpk k8s version']).toBeUndefined()
   })
 
+  test('a new flag on a plugin root is the plugin\'s when the plugin defines it', () => {
+    const ovPath = path.join(dir, 'rpk-overrides.json')
+    const tree = (checkFlags, aiFlags) => ({
+      name: 'rpk',
+      commands: [
+        { name: 'check', flags: checkFlags },
+        { name: 'ai', flags: aiFlags, commands: [{ name: 'agent' }] }
+      ]
+    })
+    const diff = generateRpkDiff(
+      tree([{ name: 'old', type: 'bool' }], [{ name: 'format', type: 'string', plugin_global: true }]),
+      tree(
+        [{ name: 'old', type: 'bool' }, { name: 'version', type: 'bool' }, { name: 'newflag', type: 'bool', from_plugin: true }],
+        [{ name: 'format', type: 'string', plugin_global: true }, { name: 'token', type: 'string', plugin_global: true }]
+      ),
+      { oldVersion: 'v26.3.1', newVersion: 'v26.3.2' }
+    )
+    const versions = { check: '0.9.0', ai: '0.4.0' }
+
+    fs.writeFileSync(ovPath, JSON.stringify({ commands: {} }))
+    updateOverridesWithIntroducedVersions(diff, ovPath, 'v26.3.2', versions, { attributablePlugins: ['check', 'ai'] })
+    let { commands } = JSON.parse(fs.readFileSync(ovPath, 'utf8'))
+    expect(commands['rpk check'].flags.newflag.introducedInVersion).toBe('0.9.0')
+    expect(commands['rpk check'].flags.version.introducedInVersion).toBe('v26.3.2')
+    expect(commands['rpk ai'].flags.token.introducedInVersion).toBe('0.4.0')
+
+    // Not attributable: the plugin's flags are skipped, rpk's own is stamped
+    fs.writeFileSync(ovPath, JSON.stringify({ commands: {} }))
+    updateOverridesWithIntroducedVersions(diff, ovPath, 'v26.3.2', versions, { attributablePlugins: [] })
+    commands = JSON.parse(fs.readFileSync(ovPath, 'utf8')).commands
+    expect(commands['rpk check'].flags).toEqual({ version: { introducedInVersion: 'v26.3.2' } })
+    expect(commands['rpk ai']).toBeUndefined()
+  })
+
   test('isRpkOwnedPluginPath', () => {
     expect(isRpkOwnedPluginPath('rpk k8s')).toBe(true)
     expect(isRpkOwnedPluginPath('rpk k8s install')).toBe(true)
@@ -263,6 +298,7 @@ describe('plugin Global Flags', () => {
     }
     enrichPluginTreeWithFlags(node, (argPath) => help[argPath.join(' ')] || null)
     expect(node.flags.map(f => f.name)).toEqual(['format', 'no-color', 'rpai-config', 'rpai-endpoint', 'rpai-environment', 'rpai-verbose', 'token'])
+    expect(node.flags.every(f => f.plugin_global === true)).toBe(true)
     expect(node.commands[0].commands[0].flags.map(f => f.name)).toEqual(['filter'])
   })
 })
