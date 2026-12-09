@@ -83,8 +83,8 @@ const DEFAULTS = Object.freeze({
   // owner/name is not published unless a playbook says the repository is public.
   publicRepo: false,
   // Findings about Product Docs pages (a related doc that no longer resolves, a
-  // fragment that matches no id there) warn by default, because those pages
-  // change in other repositories and the site build would fail on someone
+  // fragment that matches no id there) and about the category list warn by
+  // default, because those pages and that list change in other repositories and the site build would fail on someone
   // else's merge. The solutions repository's CI sets strict to make them fatal.
   strict: false,
 })
@@ -287,8 +287,9 @@ async function checkReleases (records, logger, octokitClient) {
  * @param {Object} [options]
  * @param {(resourceId: string) => string|undefined} [options.titleOf] - target page title for empty xref text
  * @param {Array<string>} [options.errors] - collects the published zero-rules error
+ * @param {string} [options.siteUrl] - the playbook's site URL, for the download commands and links; the generator's default when empty
  */
-function buildCompanion (record, sources, logger, { titleOf, errors } = {}) {
+function buildCompanion (record, sources, logger, { titleOf, errors, siteUrl } = {}) {
   const overview = record.overview
   if (!sources || !overview || !overview.out || !overview.out.path) return null
   let result
@@ -296,7 +297,7 @@ function buildCompanion (record, sources, logger, { titleOf, errors } = {}) {
     // include::partial$ lines resolve against this module's captured partials.
     const resolveInclude = companion.partialResolver(sources.partials || {}, { module: record.module || record.id })
     const download = { gated: record.download === 'authenticated' && record.status !== 'draft', version: record.version, verified: Boolean(record.verified) }
-    result = companion.generateAgentCompanion({ slug: record.id, pages: sources.pages, verifyScript: sources.verifyScript, titleOf, resolveInclude, download })
+    result = companion.generateAgentCompanion({ slug: record.id, pages: sources.pages, verifyScript: sources.verifyScript, siteUrl, titleOf, resolveInclude, download })
   } catch (err) {
     logger.warn(`solutions-catalog: ${record.id}: agent companion not generated: ${err.message}`)
     return null
@@ -580,6 +581,7 @@ module.exports.register = function ({ config = {} }) {
       const built = buildCompanion(record, state.companionSources.get(record.module), logger, {
         titleOf: makeTitleOf(contentCatalog, record),
         errors: companionErrors,
+        siteUrl: playbook && playbook.site && playbook.site.url,
       })
       if (!built) continue
       record.agentCompanion = built.url
