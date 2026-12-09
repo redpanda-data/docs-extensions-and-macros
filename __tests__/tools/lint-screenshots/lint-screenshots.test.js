@@ -450,6 +450,23 @@ describe('parseUnifiedDiff', () => {
     expect(changed.get('modules/m/images/old.png')).toBe('removed')
     expect(changed.get('modules/m/images/new.png')).toBe('all')
   })
+
+  test('an added line that starts with ++ is hunk content, not a file header', () => {
+    const diff = [
+      'diff --git a/modules/m/pages/a.adoc b/modules/m/pages/a.adoc',
+      '--- a/modules/m/pages/a.adoc',
+      '+++ b/modules/m/pages/a.adoc',
+      '@@ -1,2 +1,5 @@',
+      ' = Title',
+      ' text',
+      '+++ counter',
+      '+',
+      '+image::shot.png[Shot]'
+    ].join('\n')
+    const changed = parseUnifiedDiff(diff)
+    expect([...changed.keys()]).toEqual(['modules/m/pages/a.adoc'])
+    expect([...changed.get('modules/m/pages/a.adoc')]).toEqual([3, 4, 5])
+  })
 })
 
 describe('lintScreenshots - diff scope (--diff, --diff-file)', () => {
@@ -527,6 +544,19 @@ describe('lintScreenshots - diff scope (--diff, --diff-file)', () => {
     const missing = byRule(result, 'image-missing')
     expect(missing).toHaveLength(1)
     expect(missing[0]).toMatchObject({ file: 'modules/m/pages/other.adoc', severity: 'error' })
+  })
+
+  test('a page moved to another module and edited blocks on every image it can no longer resolve', () => {
+    const root = makeRepo({
+      'modules/b/pages/x.adoc': '= Title\n\nEdited line.\n\nimage::shot.png[Shot]\n',
+      'modules/a/images/shot.png': pngBytes()
+    })
+    // The shape the docs-pr-review workflow builds for a renamed file: the
+    // old path removed, the new path with no patch.
+    const changed = parseUnifiedDiff('diff --git a/modules/a/pages/x.adoc b/modules/a/pages/x.adoc\n--- a/modules/a/pages/x.adoc\n+++ /dev/null\n\ndiff --git a/modules/b/pages/x.adoc b/modules/b/pages/x.adoc\n--- /dev/null\n+++ b/modules/b/pages/x.adoc\n\n')
+    const result = lintScreenshots({ root, changedLines: changed })
+    expect(byRule(result, 'image-missing')[0]).toMatchObject({ severity: 'error', line: 5 })
+    expect(byRule(result, 'image-missing')[0].preexisting).toBeUndefined()
   })
 
   test('an empty diff is no diff, and a scoped file the diff misses counts as changed', () => {

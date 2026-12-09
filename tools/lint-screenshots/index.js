@@ -179,7 +179,21 @@ function parseUnifiedDiff (text) {
   let current = null
   let oldPath = null
   let newLine = 0
+  // Lines left in the current hunk, from its header. While any are left, a
+  // line is hunk content, so an added line of `++ text` is not read as a
+  // `+++ ` file header.
+  let oldLeft = 0
+  let newLeft = 0
   for (const line of text.split('\n')) {
+    if (oldLeft > 0 || newLeft > 0) {
+      const lines = changed.get(current)
+      if (line.startsWith('+')) { lines.add(newLine); newLine++; newLeft--; continue }
+      if (line.startsWith('-')) { oldLeft--; continue }
+      if (line.startsWith(' ')) { newLine++; oldLeft--; newLeft--; continue }
+      if (line.startsWith('\\')) continue
+      oldLeft = 0
+      newLeft = 0
+    }
     if (line.startsWith('diff --git ')) {
       const m = line.match(/^diff --git a\/(.+) b\/(.+)$/)
       current = m ? m[2] : null
@@ -209,15 +223,13 @@ function parseUnifiedDiff (text) {
       continue
     }
     if (current === null) continue
-    const hunk = line.match(/^@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/)
+    const hunk = line.match(/^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/)
     if (hunk) {
-      if (changed.get(current) === 'all') changed.set(current, new Set())
-      newLine = Number(hunk[1])
-      continue
+      if (!(changed.get(current) instanceof Set)) changed.set(current, new Set())
+      oldLeft = hunk[1] === undefined ? 1 : Number(hunk[1])
+      newLine = Number(hunk[2])
+      newLeft = hunk[3] === undefined ? 1 : Number(hunk[3])
     }
-    const lines = changed.get(current)
-    if (!(lines instanceof Set)) continue
-    if (line.startsWith('+')) { lines.add(newLine); newLine++ } else if (line.startsWith(' ')) newLine++
   }
   return changed
 }
