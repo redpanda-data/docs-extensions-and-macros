@@ -177,9 +177,12 @@ function failingFindings (result, level) {
 
 /**
  * With --diff, mark the findings on lines the branch did not add or change as
- * preexisting: they were already on the base branch, so they are reported but
- * never fail the check. A file the diff does not cover counts as changed
- * throughout, so nothing is excused by a diff that could not be read.
+ * preexisting: they are reported but never fail the check. A finding whose
+ * command is named on another line (commandLine) also counts as changed when
+ * the branch changed that line. A file the diff does not cover counts as
+ * changed throughout, so nothing is excused by a diff that could not be read.
+ * Only the page's own lines are compared: a finding that is new because the
+ * branch changed the version or the data is not told apart.
  *
  * @returns {number} how many findings were marked.
  */
@@ -188,7 +191,7 @@ function markPreexisting (result, changed) {
   for (const r of Object.values(result.kinds)) {
     for (const f of r.findings || []) {
       const lines = changed.get(f.file)
-      if (lines instanceof Set && !lines.has(f.line)) {
+      if (lines instanceof Set && !lines.has(f.line) && !lines.has(f.commandLine)) {
         f.preexisting = true
         marked++
       }
@@ -581,7 +584,7 @@ function annotations (result) {
   for (const [kind, r] of Object.entries(result.kinds)) {
     for (const f of r.findings) {
       if (f.failing) lines.push(`::error file=${f.file},line=${f.line}::${clean(`${kind} ${f.status}: ${describe(kind, f)}`)}`)
-      else if (f.preexisting && failsAt(kind, f, result.failOn)) lines.push(`::warning file=${f.file},line=${f.line}::${clean(`Already on the base branch, not failing: ${kind} ${f.status}: ${describe(kind, f)}`)}`)
+      else if (f.preexisting && failsAt(kind, f, result.failOn)) lines.push(`::warning file=${f.file},line=${f.line}::${clean(`On a line this branch did not change, not failing: ${kind} ${f.status}: ${describe(kind, f)}`)}`)
       else if ((f.status === 'reference' && f.severity === 'warning') || f.status === oldNames.STATUS) lines.push(`::warning file=${f.file},line=${f.line}::${clean(`${kind} ${f.reason}: ${describe(kind, f)}`)}`)
     }
   }

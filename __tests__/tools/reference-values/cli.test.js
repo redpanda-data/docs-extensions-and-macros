@@ -114,7 +114,7 @@ describe('doc-tools check-reference-values', () => {
       const r = run(dir, ['--data-file', rpkData(dir), '--files', 'modules/x/pages/m.adoc', '--diff', 'main', '--annotations', 'github'])
       expect(r.code).toBe(0)
       expect(r.report).toMatchObject({ failing: 0, preexisting: 1 })
-      expect(r.stdout).toContain('::warning file=modules/x/pages/m.adoc,line=10::Already on the base branch, not failing: rpk mismatch')
+      expect(r.stdout).toContain('::warning file=modules/x/pages/m.adoc,line=10::On a line this branch did not change, not failing: rpk mismatch')
       // Without --diff the same scan fails, so the old finding is still real.
       expect(run(dir, ['--data-file', rpkData(dir), '--files', 'modules/x/pages/m.adoc']).code).toBe(1)
     })
@@ -127,6 +127,22 @@ describe('doc-tools check-reference-values', () => {
       const r = run(dir, ['--data-file', rpkData(dir), '--files', 'modules/x/pages/m.adoc', '--diff', 'main'])
       expect(r.code).toBe(1)
       expect(r.report.preexisting).toBe(0)
+    })
+
+    test('a finding fails when the branch changed the command it depends on, on another line', () => {
+      const { dir, git, commit } = gitRepo()
+      const page = path.join(dir, 'modules/x/pages/m.adoc')
+      const base = fs.readFileSync(page, 'utf8')
+      // Base: the block names a command with no --partitions flag, so line 10 has no mismatch.
+      fs.writeFileSync(page, base.replace('rpk topic create orders', 'rpk topic list'))
+      commit()
+      git('branch', '-f', 'main')
+      fs.writeFileSync(page, base)
+      commit()
+      const r = run(dir, ['--data-file', rpkData(dir), '--files', 'modules/x/pages/m.adoc', '--diff', 'main'])
+      expect(r.code).toBe(1)
+      expect(r.report.preexisting).toBe(0)
+      expect(r.stdout).toContain('MISMATCH modules/x/pages/m.adoc:10')
     })
 
     test('a base git cannot diff against is a setup error (exit 2), not a failed check', () => {
