@@ -198,9 +198,10 @@ programCli
  * get-connect-version
  *
  * @description
- * Fetches the latest Redpanda Connect release from GitHub and prints only its version,
- * without the leading "v" (for example "4.110.0"). That is the form
- * `generate update-connect-version` writes to the latest-connect-version attribute.
+ * Fetches the latest Redpanda Connect release from GitHub and prints it as a
+ * CONNECT_VERSION= line (for example "CONNECT_VERSION=4.110.0"). The version has no
+ * leading "v". That is the form `generate update-connect-version` writes to the
+ * latest-connect-version attribute.
  *
  * @why
  * Redpanda Connect is released separately from Redpanda core. Scripts and agents that need
@@ -210,10 +211,10 @@ programCli
  * @example
  * # Get the latest Connect version
  * npx doc-tools get-connect-version
- * # Output: 4.110.0
+ * # Output: CONNECT_VERSION=4.110.0
  *
  * # Use in scripts
- * CONNECT_VERSION=$(npx doc-tools get-connect-version)
+ * eval "$(npx doc-tools get-connect-version)"
  * echo "image: redpandadata/connect:$CONNECT_VERSION"
  *
  * @requirements

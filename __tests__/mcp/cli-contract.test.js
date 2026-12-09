@@ -193,12 +193,12 @@ describe('CLI Contract Tests', () => {
       }
     });
 
-    test('get-connect-version prints only the version', () => {
+    test('get-connect-version prints a CONNECT_VERSION line', () => {
       const result = executeCLI('get-connect-version');
 
       if (result.success) {
-        // A bare version with no leading v, as update-connect-version writes it
-        expect(result.output.trim()).toMatch(/^\d+\.\d+\.\d+$/);
+        // One NAME=value line, with no leading v on the version
+        expect(result.output.trim()).toMatch(/^CONNECT_VERSION=\d+\.\d+\.\d+$/);
       } else {
         // Network errors are acceptable
         expect(result.stderr || result.error).toBeDefined();

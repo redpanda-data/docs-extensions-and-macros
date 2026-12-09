@@ -3,8 +3,10 @@
 const GetLatestConnectTag = require('../extensions/version-fetcher/get-latest-connect.js');
 
 /**
- * Fetches and prints the latest Redpanda Connect version, without the leading
- * `v`, the same form `update-connect-version` writes to antora.yml.
+ * Fetches the latest Redpanda Connect version and prints it as a
+ * `CONNECT_VERSION=` line, as `get-console-version` and `get-redpanda-version`
+ * print theirs. The version has no leading `v`, the same form
+ * `update-connect-version` writes to antora.yml.
  */
 module.exports = async function getConnectVersion() {
   // Use shared Octokit client
@@ -16,5 +18,5 @@ module.exports = async function getConnectVersion() {
     process.exit(1);
   }
 
-  console.log(String(tag).replace(/^v/, ''));
+  console.log(`CONNECT_VERSION=${String(tag).replace(/^v/, '')}`);
 };

@@ -17,18 +17,18 @@ describe('get-connect-version', () => {
 
   afterEach(() => jest.restoreAllMocks())
 
-  test('prints only the version, without the leading v', async () => {
+  test('prints a CONNECT_VERSION line, without the leading v', async () => {
     getLatestConnect.mockResolvedValue('v4.110.0')
     await getConnectVersion()
     expect(getLatestConnect).toHaveBeenCalledWith({ fake: 'octokit' }, 'redpanda-data', 'connect')
     expect(log).toHaveBeenCalledTimes(1)
-    expect(log).toHaveBeenCalledWith('4.110.0')
+    expect(log).toHaveBeenCalledWith('CONNECT_VERSION=4.110.0')
   })
 
   test('leaves a tag that has no leading v as is', async () => {
     getLatestConnect.mockResolvedValue('4.110.0')
     await getConnectVersion()
-    expect(log).toHaveBeenCalledWith('4.110.0')
+    expect(log).toHaveBeenCalledWith('CONNECT_VERSION=4.110.0')
   })
 
   test('exits 1 and prints nothing to stdout when no release is found', async () => {
