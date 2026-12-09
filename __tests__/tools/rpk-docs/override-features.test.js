@@ -177,6 +177,19 @@ Second example
       expect(result).toContain('Apply github.yaml\n[,bash]\n----')
     })
 
+    test('a file-name comment does not tag a later command block', () => {
+      const input = [
+        '  # github.yaml',
+        '',
+        '`rpk ai x apply -f github.yaml`',
+        '',
+        '  rpk ai x list'
+      ].join('\n')
+      const result = formatExamples(input)
+      expect(result).not.toContain('[,yaml]')
+      expect(result).toContain('[,bash]\n----\nrpk ai x list\n----')
+    })
+
     test('handles empty/null input', () => {
       expect(formatExamples('')).toBe('')
       // formatExamples returns null for null input
