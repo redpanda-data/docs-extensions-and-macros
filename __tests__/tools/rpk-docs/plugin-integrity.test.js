@@ -107,6 +107,17 @@ describe('carryForwardFailedPlugins', () => {
     expect(upgrade.flags.map(f => f.name)).toContain('new-rpk-flag')
   })
 
+  test('looks past a shim-only snapshot to the next baseline', () => {
+    const current = { name: 'rpk', commands: [shimOnly(K8S_NODE)] }
+    // What an earlier failed run saved for this version
+    const shimOnlySnapshot = { raw_tree: { name: 'rpk', commands: [shimOnly(K8S_NODE)] }, plugin_versions: {} }
+    const { tree, carried, dropped } = carryForwardFailedPlugins(current, [shimOnlySnapshot, null, baseline], ['k8s'])
+    expect(tree.commands[0].commands.map(c => c.name)).toContain('multicluster')
+    expect(carried).toEqual([{ plugin: 'k8s', version: '26.2.7', flagSource: 'help' }])
+    expect(dropped).toEqual([])
+    expect(carryForwardFailedPlugins(current, [shimOnlySnapshot], ['k8s']).dropped).toEqual(['k8s'])
+  })
+
   test('reports a failed plugin that no baseline has', () => {
     const current = { name: 'rpk', commands: [shimOnly(K8S_NODE)] }
     const { tree, carried, dropped } = carryForwardFailedPlugins(current, null, ['k8s'])

@@ -2154,7 +2154,9 @@ function replaceHomeDir(text, homeDir) {
  * documents, so it is kept, with this run's shim commands (they ship in rpk)
  * in place of the baseline's.
  * @param {Object} tree - Full command tree from this run (root node)
- * @param {Object|null} baseline - Previous snapshot JSON (raw_tree, plugin_versions, plugin_flag_sources)
+ * @param {Object|Object[]|null} baseline - Previous snapshot JSON (raw_tree,
+ *   plugin_versions, plugin_flag_sources), or several in order of preference.
+ *   Each plugin is restored from the first one that has its commands.
  * @param {string[]} failedPlugins - Plugins whose install failed
  * @returns {{ tree: Object, carried: Array<{plugin: string, version: string|null, flagSource: string|null}>, dropped: string[] }}
  *   carried: plugins restored from the baseline; dropped: failed plugins the
@@ -2164,16 +2166,24 @@ function carryForwardFailedPlugins(tree, baseline, failedPlugins = []) {
   const carried = []
   const dropped = []
   if (!failedPlugins.length) return { tree, carried, dropped }
-  const baseTree = baseline && (baseline.raw_tree || baseline.tree)
-  let out = tree
-  for (const plugin of failedPlugins) {
-    const current = (out.commands || []).find(c => c.name === plugin)
+  const baselines = (Array.isArray(baseline) ? baseline : [baseline]).filter(Boolean)
+  const pluginNodeIn = (snapshot, plugin) => {
+    const baseTree = snapshot.raw_tree || snapshot.tree
     const base = baseTree && (baseTree.commands || []).find(c => c.name === plugin)
     const baseHasPlugin = base && (
       pluginNodeHasRealCommands(base) ||
       (ROOT_ONLY_PLUGINS.has(plugin) && (base.flags || []).some(f => f.from_plugin === true))
     )
-    if (!current || !baseHasPlugin) {
+    return baseHasPlugin ? base : null
+  }
+  let out = tree
+  for (const plugin of failedPlugins) {
+    const current = (out.commands || []).find(c => c.name === plugin)
+    // A snapshot saved by an earlier failed run holds only the shim, so look
+    // past it to the next baseline
+    const source = baselines.find(snapshot => pluginNodeIn(snapshot, plugin))
+    const base = source && pluginNodeIn(source, plugin)
+    if (!current || !base) {
       dropped.push(plugin)
       continue
     }
@@ -2186,8 +2196,8 @@ function carryForwardFailedPlugins(tree, baseline, failedPlugins = []) {
     out = splicePluginNode(out, plugin, restored)
     carried.push({
       plugin,
-      version: (baseline.plugin_versions && baseline.plugin_versions[plugin]) || null,
-      flagSource: (baseline.plugin_flag_sources && baseline.plugin_flag_sources[plugin]) || null
+      version: (source.plugin_versions && source.plugin_versions[plugin]) || null,
+      flagSource: (source.plugin_flag_sources && source.plugin_flag_sources[plugin]) || null
     })
   }
   return { tree: out, carried, dropped }
@@ -2965,13 +2975,14 @@ async function handleRpkDocsGeneration(options = {}) {
     console.log(`Detected plugins: ${plugins.join(', ') || 'none'}`)
 
     // A failed plugin install leaves only rpk's shim in the tree. Restore the
-    // plugin's subtree and recorded version from the baseline snapshot (this
-    // version's existing snapshot, else the diff base) so the saved snapshot
-    // does not silently lose every command of that plugin.
-    const baselineSnapshot = failedPlugins.length > 0
-      ? (loadVersionedJson(rpkVersion, dataDir) || (diffVersion ? loadVersionedJson(diffVersion, dataDir) : null))
-      : null
-    const carry = carryForwardFailedPlugins(tree, baselineSnapshot, failedPlugins)
+    // plugin's subtree and recorded version from a baseline snapshot (this
+    // version's existing snapshot, else the diff base when that snapshot is
+    // missing or lacks the plugin) so the saved snapshot does not silently
+    // lose every command of that plugin.
+    const baselineSnapshots = failedPlugins.length > 0
+      ? [loadVersionedJson(rpkVersion, dataDir), diffVersion ? loadVersionedJson(diffVersion, dataDir) : null]
+      : []
+    const carry = carryForwardFailedPlugins(tree, baselineSnapshots, failedPlugins)
     tree = carry.tree
     carriedPlugins = carry.carried
     droppedPlugins = carry.dropped
