@@ -240,7 +240,7 @@ describe('plugin stub reconciler', () => {
     ])
   })
 
-  test('a new subcommand under a group that already had a stub is not a new group of its own', () => {
+  test('a new subcommand under a group that already had a stub is listed on its own', () => {
     seed601()
     run()
     writePartial('rpk-ai-skill-sync.adoc', 'rpk ai skill sync')
