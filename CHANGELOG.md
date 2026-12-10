@@ -1,5 +1,68 @@
 # Changelog
 
+## [5.71.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.70.0...v5.71.0) (2026-12-09)
+
+
+### Features
+
+* **enterprise-features:** check property claims in manual entries ([#506](https://github.com/redpanda-data/docs-extensions-and-macros/issues/506)) ([082938b](https://github.com/redpanda-data/docs-extensions-and-macros/commit/082938bab328b4a3f5ea527b7238109689b234af))
+* **reference-values:** report Connect components a Cloud example cannot run ([#564](https://github.com/redpanda-data/docs-extensions-and-macros/issues/564)) ([1aa659f](https://github.com/redpanda-data/docs-extensions-and-macros/commit/1aa659f293bb21c2c7fbd32baf1fa79a27ffabd1))
+
+
+### Bug fixes
+
+* **component-catalog:** match the badge legend definitions to Connect ([#517](https://github.com/redpanda-data/docs-extensions-and-macros/issues/517)) ([18296b3](https://github.com/redpanda-data/docs-extensions-and-macros/commit/18296b3546b89b36edac73bfdeb1227ad289ee57))
+* **lint-screenshots:** report alt text over the length limit as a warning ([#523](https://github.com/redpanda-data/docs-extensions-and-macros/issues/523)) ([895515f](https://github.com/redpanda-data/docs-extensions-and-macros/commit/895515f7dcfd6067720d868884b2f51839376bc6))
+* **metrics:** leave the hand-curated reference pages alone unless asked ([#518](https://github.com/redpanda-data/docs-extensions-and-macros/issues/518)) ([fcadeaa](https://github.com/redpanda-data/docs-extensions-and-macros/commit/fcadeaaaa48d334bb5769c023285151af5949733))
+* **rpk-docs:** escape pipes in flag type cells ([#590](https://github.com/redpanda-data/docs-extensions-and-macros/issues/590)) ([91f26db](https://github.com/redpanda-data/docs-extensions-and-macros/commit/91f26db5b8176282f18de8b3312cdceba8cf1657))
+* **rpk-docs:** give the rpk source build time for a cold module download ([#566](https://github.com/redpanda-data/docs-extensions-and-macros/issues/566)) ([7aafa79](https://github.com/redpanda-data/docs-extensions-and-macros/commit/7aafa79f579006729cf526dbb765dda780d9f1c8))
+
+## [5.70.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.69.0...v5.70.0) (2026-12-05)
+
+
+### Features
+
+* operator flag reference, opflag and opflagval macros, and an operator lint-strings surface ([#559](https://github.com/redpanda-data/docs-extensions-and-macros/issues/559)) ([9719ee9](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9719ee923bcef33493496ff086922095373d14f3))
+* publish the glossary as terms.json and report undefined glossterm targets ([#568](https://github.com/redpanda-data/docs-extensions-and-macros/issues/568)) ([9a7a716](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9a7a7165c3b4ed15ac5e8957d57528ee6b29c45d))
+
+
+### Reusable workflows and CI
+
+* add the Owner Merge caller ([#572](https://github.com/redpanda-data/docs-extensions-and-macros/issues/572)) ([9c63a92](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9c63a929cede6c20e1174d453dbc9d6a3998b33d))
+
+## [5.69.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.68.1...v5.69.0) (2026-12-04)
+
+
+### Features
+
+* doc impact from cloudv2 install packs and watched paths ([#575](https://github.com/redpanda-data/docs-extensions-and-macros/issues/575)) ([7f67468](https://github.com/redpanda-data/docs-extensions-and-macros/commit/7f67468fb17b09837814b17a198e963e8e2a242b))
+
+## [5.68.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.68.0...v5.68.1) (2026-12-03)
+
+
+### Reusable workflows and CI
+
+* **docs-pr-review:** run best-fit and ticket-delta reviews on Sonnet 5 ([#571](https://github.com/redpanda-data/docs-extensions-and-macros/issues/571)) ([7b34f73](https://github.com/redpanda-data/docs-extensions-and-macros/commit/7b34f7321518be5e59197f56f1844d6b83247d2a))
+
+## [5.68.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.67.2...v5.68.0) (2026-11-24)
+
+
+### Features
+
+* add metric: and metricval: macros ([#530](https://github.com/redpanda-data/docs-extensions-and-macros/issues/530)) ([956c14d](https://github.com/redpanda-data/docs-extensions-and-macros/commit/956c14d224ffbb269d6be466f8e58a10590afc1d))
+
+
+### Bug fixes
+
+* **docs-pr-review:** port the check-metadata hardening from docs-team-standards ([#528](https://github.com/redpanda-data/docs-extensions-and-macros/issues/528)) ([4daa8d5](https://github.com/redpanda-data/docs-extensions-and-macros/commit/4daa8d5035bd61a5b6fde6d251e1e578b618d9dc))
+* **k8s-release-notes:** add the Helm repository before updating it ([#551](https://github.com/redpanda-data/docs-extensions-and-macros/issues/551)) ([a88f88c](https://github.com/redpanda-data/docs-extensions-and-macros/commit/a88f88cc14a9d8754a9814f95883c3d235941279))
+
+
+### Reusable workflows and CI
+
+* add an optional tool trace to the claude-skill action ([#557](https://github.com/redpanda-data/docs-extensions-and-macros/issues/557)) ([c023218](https://github.com/redpanda-data/docs-extensions-and-macros/commit/c0232184ff3942fff16bd67522ffd9e94bb6cb21))
+* weekly report of how often doc-strings review suggestions are taken ([#504](https://github.com/redpanda-data/docs-extensions-and-macros/issues/504)) ([d3cb0d3](https://github.com/redpanda-data/docs-extensions-and-macros/commit/d3cb0d3a85e98d33522abdc26aa5e2b909c8526e))
+
 ## [5.67.2](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.67.1...v5.67.2) (2026-11-21)
 
 
