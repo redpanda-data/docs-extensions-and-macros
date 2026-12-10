@@ -488,7 +488,7 @@ def documented_before(dataset_dir, tag):
     return names
 
 
-def retire_overrides(path, redundant):
+def retire_overrides(path, redundant, planned_from=None):
     """Delete the redundant parts of the overrides file, and say what went.
 
     An override that stood in for something the tooling now produces has done
@@ -498,10 +498,16 @@ def retire_overrides(path, redundant):
     of a label. An override whose metric an earlier release had and this
     release does not goes whole, enrichment included, because it has nothing
     to apply to.
+
+    planned_from is the metrics object the plan was made from, as JSON with
+    sorted keys. The file is read again here, so when a writer changed it
+    after the plan was made, nothing is deleted.
     """
     with open(path, encoding="utf-8") as f:
         document = json.load(f)
     metrics = document["metrics"]
+    if planned_from is not None and json.dumps(metrics, sort_keys=True) != planned_from:
+        raise ValueError("it changed after this run read it, so run again")
     for item in redundant:
         override = metrics.get(item["name"])
         if override is None:
@@ -784,6 +790,8 @@ def main(argv=None):
         except (OSError, ValueError) as e:
             logging.error(f"Cannot read the overrides file {args.overrides}: {e}. Exiting.")
             return EXIT_FAILURE
+    # What the retirement plan is made from, to compare before the rewrite.
+    overrides_as_read = json.dumps(overrides, sort_keys=True)
     gaps = None
     if inventory:
         gaps = check_completeness(inventory, public_texts, internal_texts, expected_absent)
@@ -963,7 +971,7 @@ def main(argv=None):
 
     if retire_plan:
         try:
-            retire_overrides(args.overrides, retire_plan)
+            retire_overrides(args.overrides, retire_plan, overrides_as_read)
         except (OSError, ValueError) as e:
             logging.error(f"Could not rewrite {args.overrides}: {e}. It is unchanged.")
             return EXIT_FAILURE
