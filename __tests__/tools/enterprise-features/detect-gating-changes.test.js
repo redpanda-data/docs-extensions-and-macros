@@ -716,6 +716,21 @@ describe('detectGatingChanges: inline license checks', () => {
     expect(findings[0].summary).toMatch(/2 inline license checks/)
   })
 
+  test('counts every call on a line, so a removed call beside a kept one is reported', () => {
+    const removed = detectGatingChanges(fileDiff(SERVICE, [
+      '-    check_license(a); check_license(b);',
+      '+    check_license(a);'
+    ]))
+    expect(removed).toHaveLength(1)
+    expect(removed[0].change_kind).toBe('inline-license-check-removed')
+    const reformatted = detectGatingChanges(fileDiff(SERVICE, [
+      '-    check_license(a); check_license(b);',
+      '+    check_license(a);',
+      '+    check_license(b);'
+    ]))
+    expect(reformatted).toEqual([])
+  })
+
   test('declarations, definitions and comments are not checks', () => {
     expect(kinds(fileDiff('src/v/redpanda/admin/services/utils.cc', [
       '+void check_license(const features::feature_table& ft) {',

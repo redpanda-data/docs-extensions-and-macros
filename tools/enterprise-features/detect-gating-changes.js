@@ -356,8 +356,8 @@ function isLicenseCheckSource (path) {
 
 /**
  * Net inline license checks added to or removed from one file: the number of
- * added lines that call `check_license(...)` or `should_sanction()`, less the
- * number of removed ones. Counting the net means a call that moves within the
+ * calls to `check_license(...)` or `should_sanction()` on added lines, less
+ * the number on removed ones. Counting the net means a call that moves within the
  * file, or is reformatted, is not reported. Comment lines and trailing
  * comments are skipped.
  * @returns {number} above zero when checks were added, below when removed
@@ -370,8 +370,10 @@ function inlineLicenseCheckChange (lines) {
     if (/^\s*(?:\/\/|\*|\/\*)/.test(line.slice(1))) continue
     // A trailing comment that names the function is not a call.
     const body = line.slice(1).replace(/\s*\/\/.*$/, '')
-    if (!LICENSE_CHECK_CALL.test(body) || LICENSE_CHECK_DECL.test(body)) continue
-    net += sign === '+' ? 1 : -1
+    if (LICENSE_CHECK_DECL.test(body)) continue
+    // Every call counts, so two calls on one line are not one.
+    const calls = (body.match(new RegExp(LICENSE_CHECK_CALL, 'g')) || []).length
+    net += sign === '+' ? calls : -calls
   }
   return net
 }
