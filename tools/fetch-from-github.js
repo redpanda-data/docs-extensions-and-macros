@@ -15,6 +15,33 @@ async function saveFile(content, saveDir, filename) {
 }
 
 /**
+ * Read a single file's contents from a getContent response.
+ *
+ * The GitHub contents API only inlines (base64) files up to 1 MB. For a larger
+ * file it returns `encoding: "none"` with an empty `content` field, so decoding
+ * `content` yields an empty string with no error. Re-request the path with the
+ * raw media type, which streams files up to 100 MB.
+ *
+ * @param {object} octokit - Octokit client
+ * @param {object} params - getContent params ({ owner, repo, path, ref? })
+ * @param {object} data - the getContent response data for the file
+ * @returns {Promise<string>} the file contents
+ */
+async function readFileContent(octokit, params, data) {
+  if (data.encoding === 'base64') {
+    // Covers normal files and empty files (content is "").
+    return Buffer.from(data.content || '', 'base64').toString();
+  }
+  // Encoding is "none" (file larger than 1 MB) or otherwise not inlined.
+  const raw = await octokit.repos.getContent({
+    ...params,
+    mediaType: { format: 'raw' },
+  });
+  // With the raw media type, octokit returns the file body as `data`.
+  return typeof raw.data === 'string' ? raw.data : Buffer.from(raw.data).toString();
+}
+
+/**
  * Fetch file or directory from GitHub repository
  * @param {string} owner - Repository owner (for example, "redpanda-data")
  * @param {string} repo - Repository name (for example, "redpanda-operator")
@@ -46,7 +73,7 @@ async function fetchFromGithub(owner, repo, remotePath, saveDir, customFilename,
       }
     } else {
       // single file
-      const content = Buffer.from(resp.data.content, 'base64').toString();
+      const content = await readFileContent(octokit, params, resp.data);
       const filename = customFilename || path.basename(resp.data.path);
       await saveFile(content, saveDir, filename);
     }
