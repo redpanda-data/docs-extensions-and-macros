@@ -111,7 +111,7 @@ describe('doc-tools check-reference-values', () => {
     expect(explicit.stderr).toContain('--kinds connect')
     const implicit = run(dir, ['--data-file', data])
     expect(implicit.code).toBe(0)
-    expect(Object.keys(implicit.report.skipped).sort()).toEqual(['connect', 'properties'])
+    expect(Object.keys(implicit.report.skipped).sort()).toEqual(['connect', 'operator', 'properties'])
   })
 
   test('--data-file accepts the raw docs-data snapshot, which has no schema key', () => {
@@ -149,6 +149,23 @@ describe('doc-tools check-reference-values', () => {
     expect(lines.filter((l) => l.startsWith('::error file=modules/x/pages/u.adoc,line=5::rpk reference: '))).toHaveLength(1)
     expect(lines.filter((l) => l.startsWith('::warning file=modules/x/pages/u.adoc,line=11::rpk deprecated-command: '))).toHaveLength(1)
     expect(run(dir, ['--data-file', rpkData(dir), '--annotations', 'gitlab']).code).toBe(2)
+  })
+
+  test('a deprecated name in a macro call with deprecated=ok is not reported, and other calls still are', () => {
+    const dir = repo({ 'modules/x/pages/d.adoc': ['= D', '', 'Use rpkcmd:[rpk redpanda admin].', '', 'It replaced rpkcmd:[rpk redpanda admin,deprecated=ok].', ''].join('\n') })
+    const r = run(dir, ['--data-file', rpkData(dir)])
+    const deprecations = r.report.kinds.rpk.findings.filter((f) => /deprecat/.test(f.reason || ''))
+    expect(deprecations.map((f) => f.line)).toEqual([3])
+    expect(r.report.acknowledged).toBe(1)
+    expect(r.stdout + r.stderr).toContain('1 deprecated name(s) acknowledged with deprecated=ok')
+  })
+
+  test('deprecated=ok on one call does not acknowledge another call or a prose span on the same line', () => {
+    const dir = repo({ 'modules/x/pages/d.adoc': ['= D', '', 'Use rpkcmd:[rpk redpanda admin], `rpk redpanda admin`, or rpkcmd:[rpk redpanda admin,deprecated=ok].', ''].join('\n') })
+    const r = run(dir, ['--data-file', rpkData(dir)])
+    const deprecations = r.report.kinds.rpk.findings.filter((f) => /deprecat/.test(f.reason || ''))
+    expect(deprecations.map((f) => f.written)).toEqual(['rpkcmd:[rpk redpanda admin]', '`rpk redpanda admin`'])
+    expect(r.report.acknowledged).toBe(1)
   })
 
   test('--write --fail-on any counts only the findings that remain', () => {
