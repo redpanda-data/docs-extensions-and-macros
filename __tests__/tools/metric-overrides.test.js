@@ -418,6 +418,26 @@ describeIfPython('metric overrides', () => {
         expect(result.unchanged).toBe(true)
       })
 
+      it('leaves the file unchanged when a writer edited it after the plan was made', () => {
+        const file = path.join(workDir, 'edited-after-plan.json')
+        const planned = { redpanda_cluster_brokers: { description: 'Number of configured brokers in the cluster' } }
+        const edited = JSON.stringify({ metrics: { redpanda_cluster_brokers: { description: 'Brokers the cluster is configured with.' } } })
+        fs.writeFileSync(file, edited)
+        const result = spawnSync(PYTHON, ['-I', '-c', [
+          'import json, sys',
+          `sys.path.insert(0, ${JSON.stringify(path.dirname(SCRIPT))})`,
+          'import metrics',
+          'plan = [{"name": "redpanda_cluster_brokers", "field": "description", "reason": "test"}]',
+          'try:',
+          '    metrics.retire_overrides(sys.argv[1], plan, json.dumps(json.loads(sys.argv[2]), sort_keys=True))',
+          'except ValueError as e:',
+          '    sys.exit(str(e))'
+        ].join('\n'), file, JSON.stringify(planned)], { encoding: 'utf8' })
+        expect(result.status).toBe(1)
+        expect(result.stderr).toMatch(/changed after this run read it/)
+        expect(read(file)).toBe(edited)
+      })
+
       it.each([
         ['keeps', { from: '0.0' }, { property: 'p', value: true }],
         ['retires', undefined, undefined]
