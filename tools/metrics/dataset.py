@@ -124,6 +124,10 @@ def as_sentence(text):
     text = (text or "").strip()
     if not text or text[-1] in ".!?:":
         return text
+    # Text that ends in an AsciiDoc block or table delimiter is left alone:
+    # a period after the delimiter would stop it closing the block.
+    if re.fullmatch(r"--|[-=*_+/]{4,}|\|={3,}|```", text.rsplit("\n", 1)[-1].strip()):
+        return text
     return text + "."
 
 

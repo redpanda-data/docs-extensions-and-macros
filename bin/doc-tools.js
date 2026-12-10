@@ -958,6 +958,14 @@ automation
       }
     }
 
+    // The generator refuses to retire overrides without a source inventory.
+    // Say so before a cluster starts, not after it has settled.
+    if (options.retireOverrides && !options.sourceRepo && !options.inventory &&
+        !process.env.METRICS_SOURCE_REPO && !process.env.METRICS_INVENTORY) {
+      console.error('Error: --retire-overrides needs --source-repo or --inventory')
+      process.exit(1)
+    }
+
     const generatorArgs = []
     if (options.writePages) generatorArgs.push('--write-pages')
     if (options.skipPages) generatorArgs.push('--skip-pages')

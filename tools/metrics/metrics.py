@@ -469,15 +469,17 @@ def split_audiences(paragraphs):
 def same_help_text(text, help_text):
     """Whether an override says what the help string says.
 
-    Spacing inside a paragraph does not count. Nor does one terminal period:
+    Spaces and tabs inside a line do not count. Nor does one terminal period:
     a help string takes none, so an override that was sent upstream would
-    otherwise never match. A paragraph break does count: text in two
-    paragraphs is not what a one-line help string says, and the overrides
-    audit offers it for upstreaming, so it must not be retired here.
+    otherwise never match. A line break does count, as it does in the
+    overrides audit (normalizeText in tools/overrides-audit/classify.js):
+    wrapped text or text in two paragraphs is not what a one-line help
+    string says, and the audit offers it for upstreaming, so it must not be
+    retired here.
     """
     def plain(value):
-        paragraphs = [" ".join(part.split()) for part in re.split(r"\n\s*\n", str(value).strip())]
-        return re.sub(r"(?<!\.)\.$", "", "\n\n".join(part for part in paragraphs if part))
+        lines = [re.sub(r"[ \t]+", " ", line).strip() for line in str(value).split("\n")]
+        return re.sub(r"(?<!\.)\.$", "", re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip())
     return plain(text) == plain(help_text)
 
 
@@ -547,7 +549,7 @@ def documented_before(dataset_dir, tag):
     return names
 
 
-def retire_overrides(path, redundant):
+def retire_overrides(path, redundant, planned_from=None):
     """Delete the redundant parts of the overrides file, and say what went.
 
     An override that stood in for something the tooling now produces has done
@@ -561,15 +563,23 @@ def retire_overrides(path, redundant):
     A description goes together with upstream_ref. When the override has
     retirement_pending, that field and _comment go too. Of a description
     given as paragraphs, only the ones for every audience are deleted.
+
+    planned_from is the metrics object the plan was made from, as JSON with
+    sorted keys. The file is read again here, so when a writer changed it
+    after the plan was made, nothing is deleted.
     """
     with open(path, encoding="utf-8") as f:
         document = json.load(f)
-    retire_in(document["metrics"], redundant)
+    metrics = document["metrics"]
+    if planned_from is not None and json.dumps(metrics, sort_keys=True) != planned_from:
+        raise ValueError("it changed after this run read it, so run again")
+    retire_in(metrics, redundant)
     # A temp file and a rename, so a failed write never leaves half a file.
     tmp = f"{path}.tmp-{os.getpid()}"
     try:
         with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(document, f, indent=2)
+            # Writers edit this file, so keep their characters as typed.
+            json.dump(document, f, indent=2, ensure_ascii=False)
             f.write("\n")
         os.replace(tmp, path)
     finally:
@@ -864,6 +874,8 @@ def main(argv=None):
         except (OSError, ValueError) as e:
             logging.error(f"Cannot read the overrides file {args.overrides}: {e}. Exiting.")
             return EXIT_FAILURE
+    # What the retirement plan is made from, to compare before the rewrite.
+    overrides_as_read = json.dumps(overrides, sort_keys=True)
     gaps = None
     if inventory:
         gaps = check_completeness(inventory, public_texts, internal_texts, expected_absent)
@@ -1062,7 +1074,7 @@ def main(argv=None):
 
     if retire_plan:
         try:
-            retire_overrides(args.overrides, retire_plan)
+            retire_overrides(args.overrides, retire_plan, overrides_as_read)
         except (OSError, ValueError) as e:
             logging.error(f"Could not rewrite {args.overrides}: {e}. It is unchanged.")
             return EXIT_FAILURE
