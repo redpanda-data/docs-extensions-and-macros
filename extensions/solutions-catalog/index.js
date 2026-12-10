@@ -399,6 +399,12 @@ module.exports.register = function ({ config = {} } = {}) {
         const page = resolveDoc(collect.stripVersion(ref))
         if (!page) continue
         const key = collect.pageKey(page)
+        // unpublish-pages removes `out` and keeps the URL: linking it would
+        // publish a dead link.
+        if (!page.out) {
+          logger.warn(`solutions-catalog: ${record.id}: page-solution-related-docs lists ${key} but the page is unpublished; the link is dropped`)
+          continue
+        }
         if (rejectedPairs.has(`${record.id} ${key}`)) {
           logger.warn(`solutions-catalog: ${record.id}: page-solution-related-docs lists ${key} but relationships.yml rejects the pair; the rejection wins and the link is dropped`)
           continue
@@ -450,7 +456,7 @@ module.exports.register = function ({ config = {} } = {}) {
 
     // Category coverage report: which of each solution's categories reach doc
     // pages, and how many eligible pages carry no categories at all.
-    const coverage = relationships.computeCoverage({ docs: graphInput, solutions: active, categoryMap })
+    const coverage = relationships.computeCoverage({ docs, solutions: active, categoryMap })
     for (const [slug, entry] of Object.entries(coverage.solutions)) {
       logger.info(relationships.formatCoverageLine(slug, entry))
       // A category no eligible page carries is one the solution can never be

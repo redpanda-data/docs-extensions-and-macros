@@ -270,9 +270,14 @@ async function run ({
   const playbook = { site: { url: 'https://docs.redpanda.com' } }
 
   const savedEnv = { ...process.env }
+  // Defaults must not depend on the shell that runs the tests.
+  delete process.env.SOLUTIONS_STRICT
+  delete process.env.SOLUTIONS_INCLUDE_DRAFTS
   Object.assign(process.env, env)
   try {
-    const { handlers, logger } = createContext(config)
+    // No live release check from the harness: with CI and a GitHub token in
+    // the environment, `auto` would call GitHub.
+    const { handlers, logger } = createContext({ network_checks: false, ...config })
     const html = new Map()
     for (const page of pages) {
       const source = sources[`${page.src.module}/${page.src.relative}`]
@@ -623,6 +628,21 @@ describe('solutions-catalog: metadata fatals (documentsConverted)', () => {
     // undefined attrs must actually be absent, not the string "undefined"
     for (const [k, v] of Object.entries(attrs)) if (v === undefined) delete solution.pages[0].asciidoc.attributes[k]
     await expect(run({ solutions: [solution] })).rejects.toThrow(rx)
+  })
+
+  test('an unpublished step is fatal', async () => {
+    const solution = makeSolution('leaderboard')
+    delete solution.pages[1].out
+    await expect(run({ solutions: [solution] })).rejects.toThrow(/pages\/start-environment\.adoc is listed in page-solution-steps but is unpublished/)
+  })
+
+  test('an unpublished related doc is dropped with a warning', async () => {
+    const solution = makeSolution('leaderboard')
+    const doc = makeDoc()
+    delete doc.out
+    const result = await run({ solutions: [solution], docs: [doc] })
+    expect(json(solution.pages[0], 'page-solution').relatedDocs).toEqual([])
+    expect(result.logger.warn.mock.calls.map((c) => c[0]).join('\n')).toMatch(/lists streaming:develop:consumer-offsets\.adoc but the page is unpublished/)
   })
 
   test('an unresolved Product Docs related doc warns by default and is fatal with strict', async () => {
@@ -1572,6 +1592,16 @@ describe('solutions-catalog: verification manifest', () => {
     expect(warningsOf(result)).toMatch(/leaderboard: verification\.json run_at 2026-09-14T09:12:00Z is older than the solution's pages \(last modified 2026-09-20\)/)
   })
 
+  test('the run is compared as its UTC day', async () => {
+    // 22:30 UTC on 2026-09-14, written with an offset that puts it on the 15th.
+    const solution = makeSolution('leaderboard', {
+      attrs: { 'page-git-modified-date': '2026-09-15' },
+      verification: JSON.stringify({ ...MANIFEST, run_at: '2026-09-15T00:30:00+02:00' }),
+    })
+    const result = await run({ solutions: [solution] })
+    expect(warningsOf(result)).toMatch(/is older than the solution's pages \(last modified 2026-09-15\)/)
+  })
+
   test('a page changed on the day of the run is not called stale', async () => {
     const solution = makeSolution('leaderboard', { attrs: { 'page-git-modified-date': '2026-09-14' } })
     const result = await run({ solutions: [solution] })
@@ -1714,6 +1744,7 @@ describe('solutions-catalog: pure helpers', () => {
     ['git@github.com:redpanda-data/solutions.git', 'redpanda-data/solutions'],
     ['ssh://git@github.com/redpanda-data/solutions.git', 'redpanda-data/solutions'],
     ['https://user:token@github.com/redpanda-data/solutions/', 'redpanda-data/solutions'],
+    ['https://github.com/redpanda-data/solutions.git/', 'redpanda-data/solutions'],
     ['file:///Users/me/solutions', ''],
     ['', ''],
     [undefined, ''],
@@ -1799,6 +1830,9 @@ describe('solutions-catalog: pure helpers', () => {
     // assertion above needs two different values to prove facets are built.
     const same = recs.map((r) => ({ ...r, platforms: ['self-managed'] }))
     expect(outputs.buildCatalog(same, { siteUrl: 'x', generatedAt: 't' }).facets.platforms).toEqual([])
+    // A value one solution lists twice still counts once.
+    const repeated = recs.map((r, i) => ({ ...r, technologies: i ? [] : ['Go', 'Go'] }))
+    expect(outputs.buildCatalog(repeated, { siteUrl: 'x', generatedAt: 't' }).facets.technologies).toEqual([{ value: 'Go', count: 1 }])
     recs[2].draft = true
     expect(outputs.buildCatalog(recs, { siteUrl: 'x', generatedAt: 't' }).solutions.map((s) => s.status)).toEqual(['published', 'deprecated', 'draft'])
   })

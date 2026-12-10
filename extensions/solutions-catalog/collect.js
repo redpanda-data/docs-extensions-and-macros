@@ -184,7 +184,7 @@ function deriveRepo (originUrl) {
       return ''
     }
   }
-  pathPart = pathPart.replace(/^\/+/, '').replace(/\.git$/, '').replace(/\/+$/, '')
+  pathPart = pathPart.replace(/^\/+/, '').replace(/\/+$/, '').replace(/\.git$/, '')
   const segments = pathPart.split('/')
   if (segments.length < 2) return ''
   return `${segments[segments.length - 2]}/${segments[segments.length - 1]}`

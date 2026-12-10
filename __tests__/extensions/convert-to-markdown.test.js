@@ -385,6 +385,15 @@ describe('links and images', () => {
   })
 })
 
+describe('hidden elements', () => {
+  test('a hidden link or image is dropped and a visible one is kept', () => {
+    const body = bodyOf(convert('<p>See <a hidden href="/x">Hidden link</a><img hidden src="/a.png" alt="pic"> <a href="/y">Shown link</a>.</p>'))
+    expect(body).not.toContain('Hidden link')
+    expect(body).not.toContain('a.png')
+    expect(body).toContain('[Shown link](')
+  })
+})
+
 describe('tabs', () => {
   const tabs = (id, title, body) =>
     `<div class="openblock tabs"><div class="content"><ul class="tablist"><li class="tab" id="${id}" aria-controls="${id}--panel"><p>${title}</p></li></ul>` +

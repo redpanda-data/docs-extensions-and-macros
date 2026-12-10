@@ -246,7 +246,7 @@ function countValues (records, pick) {
     // pick() can return undefined for a facet whose attribute the solution
     // never set, so the fallback is the point rather than defensiveness: an
     // optional axis such as industries is absent on most records.
-    for (const v of pick(r) || []) {
+    for (const v of new Set(pick(r) || [])) {
       if (v === undefined || v === null || v === '') continue
       counts.set(v, (counts.get(v) || 0) + 1)
     }

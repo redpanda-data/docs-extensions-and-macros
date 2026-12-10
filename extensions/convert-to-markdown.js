@@ -1381,6 +1381,12 @@ function createTurndownForPage ({ pageUrl, logger }) {
 
   addRemoveUnwantedRule(outerTurndown)
   addCustomRules(outerTurndown)
+  // Added last so it outranks the content rules: a hidden link or image is
+  // dropped like any other hidden element.
+  outerTurndown.addRule('remove-hidden', {
+    filter: (node) => typeof node.hasAttribute === 'function' && node.hasAttribute('hidden'),
+    replacement: () => '',
+  })
   return outerTurndown
 }
 
