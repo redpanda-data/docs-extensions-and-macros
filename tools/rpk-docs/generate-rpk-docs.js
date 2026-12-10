@@ -2189,7 +2189,7 @@ function formatExamples(text) {
     if (isIndented && line.trim().startsWith('#')) {
       // Comment line — render as a description paragraph outside the code block
       const comment = line.trim().replace(/^#\s*/, '')
-      const fileMatch = comment.match(/^[\w./-]+\.(ya?ml|json)$/i)
+      const fileMatch = comment.match(/^[\w.+/-]+\.(ya?ml|json)$/i)
       blockLang = fileMatch ? (fileMatch[1].toLowerCase() === 'json' ? 'json' : 'yaml') : 'bash'
       result.push(comment)
       i++

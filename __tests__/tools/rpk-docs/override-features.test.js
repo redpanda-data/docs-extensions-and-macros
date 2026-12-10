@@ -177,6 +177,11 @@ Second example
       expect(result).toContain('Apply github.yaml\n[,bash]\n----')
     })
 
+    test('reads a plus sign as part of a manifest file name', () => {
+      const result = formatExamples('  # config+prod.yaml\n  name: x')
+      expect(result).toContain('config+prod.yaml\n[,yaml]\n----\nname: x\n----')
+    })
+
     test('a file-name comment does not tag a later command block', () => {
       const input = [
         '  # github.yaml',
