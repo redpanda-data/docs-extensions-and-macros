@@ -2311,7 +2311,8 @@ function filterExamples(text, excludePatterns) {
       commands.push(command)
     }
     if (caption.some(l => matches(l.trim()))) continue
-    const kept = commands.filter(command => !matches(command.map(l => l.trim()).join(' ')))
+    // Match on the command as one line, without the continuation backslashes.
+    const kept = commands.filter(command => !matches(command.map(l => l.trim().replace(/\s*\\$/, '')).join(' ')))
     if (commands.length > 0 && kept.length === 0) continue
     filteredLines.push(...caption, ...kept.flat())
   }

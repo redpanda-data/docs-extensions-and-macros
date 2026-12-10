@@ -165,6 +165,11 @@ describe('filterExamples', () => {
     expect(out).toBe('Delete it:\n  rpk topic delete foo')
   })
 
+  test('matches a multi-line command as the single line it stands for', () => {
+    const out = filterExamples('Create a topic:\n  rpk topic create foo \\\n    --partitions 3\n\nDelete it:\n  rpk topic delete foo', ['create foo --partitions'])
+    expect(out).toBe('Delete it:\n  rpk topic delete foo')
+  })
+
   test('keeps the description plus one command shape', () => {
     expect(filterExamples('List topics:\n  rpk topic list\n\nDelete a topic:\n  rpk topic delete foo', ['delete']))
       .toBe('List topics:\n  rpk topic list')
