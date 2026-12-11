@@ -4,6 +4,7 @@ const fs = require('fs')
 const path = require('path')
 const handlebars = require('handlebars')
 const helpers = require('./helpers')
+const { formatInlineCode } = require('../../extension-utils/inline-code')
 
 /**
  * The default to print in a flag's row, or undefined to print none. Follows
@@ -2018,6 +2019,14 @@ function formatDescription(desc, customTransformations = null, options = {}) {
   // italics delimiter, so these must never render as bare prose.
   result = result.replace(/(?<![`\w/])(_redpanda(?:\.[a-z_]+)+)(?!`)/g, '`$1`')
 
+  // snake_case names (default_topic_partitions, rpk.admin_api) and other
+  // absolute paths (/v1/brokers) are code too. CLI help text holds no
+  // backticks (pflag reads the first span of a flag usage as the --help
+  // value placeholder), so the page adds them. The same patterns drive the
+  // lint rule missing-inline-code, which is why the rpk and connect
+  // surfaces declare these kinds in convention.auto_inline_code.
+  result = formatInlineCode(result, { kinds: ['identifier', 'path'] })
+
   // Add backticks around standalone "rpk" (at end of phrase, before punctuation)
   // Also exclude rpk inside paths (preceded by /) and inside a dotted name
   // (preceded by .), like the .rpk.ac- plugin prefix. The punctuation must
@@ -2169,6 +2178,9 @@ function formatExamples(text) {
   const lines = text.split('\n')
   const result = []
   let i = 0
+  // Language for the next code block. A comment that is only a file name, such as
+  // "# github.yaml", introduces a manifest rather than a shell command.
+  let blockLang = 'bash'
 
   while (i < lines.length) {
     const line = lines[i]
@@ -2176,7 +2188,10 @@ function formatExamples(text) {
 
     if (isIndented && line.trim().startsWith('#')) {
       // Comment line — render as a description paragraph outside the code block
-      result.push(line.trim().replace(/^#\s*/, ''))
+      const comment = line.trim().replace(/^#\s*/, '')
+      const fileMatch = comment.match(/^[\w.+/-]+\.(ya?ml|json)$/i)
+      blockLang = fileMatch ? (fileMatch[1].toLowerCase() === 'json' ? 'json' : 'yaml') : 'bash'
+      result.push(comment)
       i++
     } else if (isIndented) {
       // Command line — collect all consecutive command lines into one code block
@@ -2189,7 +2204,8 @@ function formatExamples(text) {
         i++
       }
       const minIndent = Math.min(...run.map(l => l.match(/^\s*/)[0].length))
-      result.push('[,bash]')
+      result.push(`[,${blockLang}]`)
+      blockLang = 'bash'
       result.push('----')
       run.forEach(l => result.push(l.slice(minIndent)))
       result.push('----')
@@ -2201,6 +2217,7 @@ function formatExamples(text) {
       result.push('----')
       result.push(command)
       result.push('----')
+      blockLang = 'bash'
       i++
     } else if (i + 1 < lines.length && /^\s*`rpk .+`\s*$/.test(lines[i + 1])) {
       // Description followed by backticked command on next line
@@ -2213,6 +2230,7 @@ function formatExamples(text) {
       result.push('----')
       result.push(command)
       result.push('----')
+      blockLang = 'bash'
       i += 2
     } else {
       // Regular line (blank line, non-indented description text, etc.)

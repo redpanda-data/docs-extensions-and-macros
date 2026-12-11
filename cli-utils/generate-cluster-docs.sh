@@ -8,7 +8,7 @@ IFS=$'\n\t'
 # lets the metrics settle, runs the generator, and tears the cluster down.
 # Anything after the fifth positional argument is passed through to the
 # generator (for metrics mode: tools/metrics/metrics.py, for example
-# --output-dir and --skip-pages).
+# --output-dir and --write-pages).
 #
 # Timing knobs, all in seconds and all overridable from the environment so a
 # CI job can tune them without an interactive prompt:
@@ -336,7 +336,7 @@ wait_for_shadow_source() {
 
 run_metrics_actions() {
   local rpk_auth=(-X "user=$ADMIN_USER" -X "pass=$ADMIN_PASS")
-  local url moved=0
+  local url code moved=0
   echo "▶️  Turning on action-driven metrics…"
 
   # Cloud topics reconciler metrics are per partition of a cloud-mode topic.
@@ -375,11 +375,12 @@ run_metrics_actions() {
   fi
 
   # Some controller metrics are registered only when a broker takes controller
-  # leadership after startup. Only the current leader accepts the request, so
-  # ask each broker until one does.
+  # leadership after startup. Only the current leader answers 200. Any other
+  # broker answers with a 307 redirect, so ask each broker until one returns 200.
   for url in "${ADMIN_URLS[@]}"; do
-    if curl -sSf --max-time 10 -u "$ADMIN_USER:$ADMIN_PASS" -X POST \
-         "$url/v1/partitions/redpanda/controller/0/transfer_leadership" >/dev/null 2>&1; then
+    code=$(curl -sS -o /dev/null -w '%{http_code}' --max-time 10 -u "$ADMIN_USER:$ADMIN_PASS" -X POST \
+         "$url/v1/partitions/redpanda/controller/0/transfer_leadership" 2>/dev/null) || code=""
+    if [[ "$code" == "200" ]]; then
       moved=1
       break
     fi

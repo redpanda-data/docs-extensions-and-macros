@@ -196,6 +196,32 @@ describe('process-context-switcher extension', () => {
     );
   });
 
+  it('should resolve module:path IDs on a page in an unversioned component', async () => {
+    mockPage.src = {
+      component: 'cloud-data-platform',
+      version: '',
+      module: 'reference',
+      relative: 'tiers/byoc-tiers.adoc',
+      path: 'modules/reference/pages/tiers/byoc-tiers.adoc'
+    };
+    mockPage.asciidoc.attributes['page-context-switcher'] = '[{"name": "BYOC", "to": "reference:tiers/byoc-tiers.adoc" },{"name": "Dedicated", "to": "reference:tiers/dedicated-tiers.adoc" }]';
+    const dedicated = { src: { ...mockPage.src, relative: 'tiers/dedicated-tiers.adoc' }, asciidoc: { attributes: {} } };
+    mockContentCatalog.resolveResource = jest.fn((resourceId) => {
+      if (resourceId === 'reference:tiers/byoc-tiers.adoc') return mockPage;
+      if (resourceId === 'reference:tiers/dedicated-tiers.adoc') return dedicated;
+      return null;
+    });
+
+    extension.register.call(extensionContext, { config: {} });
+    const handler = extensionContext.on.mock.calls[0][1];
+
+    await handler({ contentCatalog: mockContentCatalog });
+
+    expect(mockLogger.warn).not.toHaveBeenCalled();
+    expect(mockContentCatalog.resolveResource).toHaveBeenCalledWith('reference:tiers/dedicated-tiers.adoc', mockPage.src);
+    expect(JSON.parse(dedicated.asciidoc.attributes['page-context-switcher'])).toHaveLength(2);
+  });
+
   it('should skip pages without context-switcher attribute', async () => {
     mockContentCatalog.findBy = jest.fn(() => [
       {
@@ -649,7 +675,7 @@ describe('process-context-switcher extension', () => {
         expect.stringContaining('Invalid resource ID format: \'missing-colons\'')
       );
       expect(mockLogger.warn).toHaveBeenCalledWith(
-        expect.stringContaining('Expected format: [version@]component:module:path')
+        expect.stringContaining('Expected format: [version@][component:]module:path')
       );
     });
   });
