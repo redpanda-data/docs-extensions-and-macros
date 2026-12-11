@@ -2178,6 +2178,9 @@ function formatExamples(text) {
   const lines = text.split('\n')
   const result = []
   let i = 0
+  // Language for the next code block. A comment that is only a file name, such as
+  // "# github.yaml", introduces a manifest rather than a shell command.
+  let blockLang = 'bash'
 
   while (i < lines.length) {
     const line = lines[i]
@@ -2185,7 +2188,10 @@ function formatExamples(text) {
 
     if (isIndented && line.trim().startsWith('#')) {
       // Comment line — render as a description paragraph outside the code block
-      result.push(line.trim().replace(/^#\s*/, ''))
+      const comment = line.trim().replace(/^#\s*/, '')
+      const fileMatch = comment.match(/^[\w.+/-]+\.(ya?ml|json)$/i)
+      blockLang = fileMatch ? (fileMatch[1].toLowerCase() === 'json' ? 'json' : 'yaml') : 'bash'
+      result.push(comment)
       i++
     } else if (isIndented) {
       // Command line — collect all consecutive command lines into one code block
@@ -2198,7 +2204,8 @@ function formatExamples(text) {
         i++
       }
       const minIndent = Math.min(...run.map(l => l.match(/^\s*/)[0].length))
-      result.push('[,bash]')
+      result.push(`[,${blockLang}]`)
+      blockLang = 'bash'
       result.push('----')
       run.forEach(l => result.push(l.slice(minIndent)))
       result.push('----')
@@ -2210,6 +2217,7 @@ function formatExamples(text) {
       result.push('----')
       result.push(command)
       result.push('----')
+      blockLang = 'bash'
       i++
     } else if (i + 1 < lines.length && /^\s*`rpk .+`\s*$/.test(lines[i + 1])) {
       // Description followed by backticked command on next line
@@ -2222,6 +2230,7 @@ function formatExamples(text) {
       result.push('----')
       result.push(command)
       result.push('----')
+      blockLang = 'bash'
       i += 2
     } else {
       // Regular line (blank line, non-indented description text, etc.)
