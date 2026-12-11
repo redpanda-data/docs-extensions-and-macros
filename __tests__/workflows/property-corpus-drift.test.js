@@ -30,6 +30,8 @@ const WORKFLOW_PATH = path.join(repoRoot, '.github', 'workflows', 'property-corp
 const CORPUS_DIR = path.join(repoRoot, '__tests__', 'docs-data');
 const HERMETIC_TOOLS = ['bash', 'sh', 'sed', 'awk', 'grep', 'cat', 'printf', 'rm', 'mktemp', 'node', 'command', 'git', 'sort', 'tail', 'cp', 'base64', 'tr'];
 const BOT_EMAIL = '62446873+vbotbuildovich@users.noreply.github.com';
+// Older than every tag the refresh tests stub as latest.
+const STALE_TAG = 'v26.2.6';
 const PINNED_TAG = JSON.parse(fs.readFileSync(path.join(CORPUS_DIR, 'property-snapshot.json'), 'utf8')).source_tag;
 
 const which = (t) => execFileSync('/usr/bin/which', [t], { encoding: 'utf8' }).trim();
@@ -159,7 +161,7 @@ const git = (cwd, ...args) => execFileSync('git', args, { cwd, encoding: 'utf8' 
  * A throwaway checkout holding a copy of the committed corpus, on main, with
  * a bare repo as its remote. Returns the env that points the script at it.
  */
-function makeCheckout () {
+function makeCheckout ({ pinnedTag } = {}) {
   const root = fs.mkdtempSync(path.join(harnessDir, 'checkout-'));
   const work = path.join(root, 'work');
   const remote = path.join(root, 'remote.git');
@@ -167,6 +169,14 @@ function makeCheckout () {
   fs.mkdirSync(corpus, { recursive: true });
   for (const f of ['property-overrides.json', 'property-snapshot.json']) {
     fs.copyFileSync(path.join(CORPUS_DIR, f), path.join(corpus, f));
+  }
+  if (pinnedTag) {
+    // Pin the copy to a known stale tag, so a refresh test doesn't depend on
+    // whichever tag the committed corpus happens to pin.
+    const snapPath = path.join(corpus, 'property-snapshot.json');
+    const snap = JSON.parse(fs.readFileSync(snapPath, 'utf8'));
+    snap.source_tag = pinnedTag;
+    fs.writeFileSync(snapPath, JSON.stringify(snap, null, 2) + '\n');
   }
   git(root, 'init', '--quiet', '--bare', remote);
   git(work, 'init', '--quiet', '-b', 'main');
@@ -254,7 +264,7 @@ describe('property-corpus-drift.sh', () => {
     // v26.2.10 against v26.2.9 is a version sort, not a string sort, and the
     // change report beside them is not a properties file at all.
     setLive({ matching: true });
-    const { env, remote } = makeCheckout();
+    const { env, remote } = makeCheckout({ pinnedTag: STALE_TAG });
     const { status, stdout, ghCalls } = run({
       ...env,
       GH_STUB_ATTACHMENT_404: '1',
@@ -272,7 +282,7 @@ describe('property-corpus-drift.sh', () => {
     // sort -V puts v26.3.1-rc1 above v26.3.1, so without the GA filter the
     // refresh would pin the snapshot to the RC.
     setLive({ matching: true });
-    const { env, remote } = makeCheckout();
+    const { env, remote } = makeCheckout({ pinnedTag: STALE_TAG });
     const { status, ghCalls } = run({
       ...env,
       GH_STUB_ATTACHMENT_404: '1',
@@ -286,7 +296,7 @@ describe('property-corpus-drift.sh', () => {
 
   it('still refreshes to an RC when its x.y.z has no GA attachment yet', () => {
     setLive({ matching: true });
-    const { env, remote } = makeCheckout();
+    const { env, remote } = makeCheckout({ pinnedTag: STALE_TAG });
     const { status } = run({
       ...env,
       GH_STUB_ATTACHMENT_404: '1',

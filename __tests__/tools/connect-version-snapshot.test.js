@@ -143,6 +143,18 @@ describe('loadConnectorDataForVersion - reuse', () => {
     expect(mockDownloadBinary).not.toHaveBeenCalled();
   });
 
+  test('a reused snapshot keeps its exact int64 values when it is written again', async () => {
+    const exactJson = require('../../tools/redpanda-connect/exact-json');
+    exactJson.forget();
+    const text = '{"version":"4.103.1","inputs":[{"name":"kafka","config":{"default":9223372036854775807}}]}';
+    fs.writeFileSync(path.join(dataDir, 'connect-4.103.1.json'), text);
+
+    const data = await loadConnectorDataForVersion('4.103.1', dataDir);
+
+    expect(exactJson.stringify(data, '4.103.1', 0)).toBe(text);
+    exactJson.forget();
+  });
+
   test('forceFresh refetches even when a raw snapshot exists', async () => {
     writeSnapshot('4.103.1', RAW);
 
