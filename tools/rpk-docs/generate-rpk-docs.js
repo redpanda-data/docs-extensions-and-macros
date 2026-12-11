@@ -6,6 +6,9 @@ const handlebars = require('handlebars')
 const helpers = require('./helpers')
 const { formatInlineCode } = require('../../extension-utils/inline-code')
 
+// Go's %q escapes for control characters
+const GO_CONTROL_ESCAPES = { '\x07': '\\a', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\v': '\\v' }
+
 /**
  * The default to print in a flag's row, or undefined to print none. Follows
  * cobra's --help: zero values ("", 0, false, [], 0s) are not shown. A
@@ -25,6 +28,11 @@ function flagDefaultToShow (flag) {
   // A path under a home directory comes from the machine that saved the
   // snapshot (rpk plugin install --dir gave /root/.local/bin), not from rpk.
   if (typeof value === 'string' && /^(?:~|\/root|\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?:[/\\]|$)/.test(value)) return undefined
+  // A control character (the newline in rpk topic produce's "%v\n") would
+  // break the Default code span. rpk --help prints defaults with Go's %q,
+  // so show it escaped the same way.
+  const escapeControl = v => typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, c => GO_CONTROL_ESCAPES[c] || '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0')) : v
+  value = Array.isArray(value) ? value.map(escapeControl) : escapeControl(value)
   return helpers.formatDefault(value, flag.type)
 }
 
@@ -841,6 +849,25 @@ function isListItemContinuation(lines, i) {
 }
 
 /**
+ * Whether an indented block is paragraphs of prose rather than a sample:
+ * every blank-separated chunk starts with a capitalized word, ends with a
+ * period, and has no code punctuation (braces, angle brackets, semicolons
+ * at a line end, assignments, or a prompt).
+ * @param {string[]} blockLines - The block, with its indentation
+ * @returns {boolean}
+ */
+function isIndentedProse(blockLines) {
+  const chunks = blockLines.join('\n').split(/\n\s*\n/).map(c => c.trim()).filter(Boolean)
+  if (chunks.length === 0) return false
+  return chunks.every(chunk =>
+    /^[A-Z][A-Za-z_]+[\s,:]/.test(chunk) &&
+    /\.$/.test(chunk) &&
+    chunk.split(/\s+/).length >= 5 &&
+    !/[{}<>]|;\s*$|^\s*\$\s|\s=\s/m.test(chunk)
+  )
+}
+
+/**
  * Convert indented code examples and YAML/config blocks to protected placeholders
  * Detects patterns like:
  *   --flag value --other "arg"    (command examples)
@@ -888,6 +915,46 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       continue
     }
 
+    // Sample output with an underlined title and no "$ command" before it:
+    // keep the title, underline, and rows as one no-copy block, or the
+    // underline reads as a block delimiter and the rows as prose.
+    if (isUnderlinedOutputTitle(lines, i)) {
+      let j = i
+      while (j < lines.length && lines[j].trim() !== '') j++
+      const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
+      const sample = lines.slice(i, j).map(l => l.trimEnd())
+      // An underline of exactly four dashes would close a ---- listing, so
+      // that sample goes in a literal block.
+      const fence = sample.some(l => l.trim() === '----') ? '....' : '----'
+      codeBlockStore.push(`\n[.no-copy]\n${fence}\n${sample.join('\n')}\n${fence}\n`)
+      result.push('')
+      result.push(placeholder)
+      result.push('')
+      i = j
+      continue
+    }
+
+    // An unindented sample after a lead-in ending in "Example:" (rpk group
+    // offset-delete's "topic_a 0" / "topic_a 1" file): two or more short
+    // lines with no sentence punctuation. As prose they would join into one
+    // line and get a closing period.
+    if (/^\S/.test(line) && result.length > 0 && result[result.length - 1].trim() === '') {
+      const lead = [...result].reverse().find(l => l.trim() !== '')
+      if (lead && /\bExample:\s*$/.test(lead)) {
+        let j = i
+        while (j < lines.length && lines[j].trim() !== '') j++
+        const run = lines.slice(i, j)
+        if (run.length >= 2 && run.every(l => l.length <= 40 && !/[.!?:;,]\s*$/.test(l) && !/^[A-Z][a-z]/.test(l))) {
+          const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
+          codeBlockStore.push(`\n[,text]\n----\n${run.map(l => l.trimEnd()).join('\n')}\n----\n`)
+          result.push(placeholder)
+          result.push('')
+          i = j
+          continue
+        }
+      }
+    }
+
     // Colon-introduced code sample: prose ending with ":" followed by an
     // indented block that is not a list (Cedar policies, config snippets).
     // Deeply indented (4+ space) blocks are literals by help-text convention
@@ -900,12 +967,36 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
     // a deeply indented line mid-chunk is a wrapped continuation of a table
     // row or list item and belongs to the converters below.
     const atChunkStart = result.length === 0 || result[result.length - 1].trim() === ''
+
+    // Commented commands: an indented run where every line ends in a shell
+    // comment ("    analyze foo bar   # analyze topics foo and bar", rpk
+    // topic analyze). The aligned comments are not a Value/Description
+    // table: keep the commands and their comments as one shell block.
+    const COMMENTED_COMMAND = /^[ \t]{2,}[^\s#].*?\S[ \t]{2,}#\s/
+    if (atChunkStart && COMMENTED_COMMAND.test(line)) {
+      let j = i
+      while (j < lines.length && COMMENTED_COMMAND.test(lines[j])) j++
+      if (j - i >= 2) {
+        const run = lines.slice(i, j)
+        const indent = Math.min(...run.map(l => l.search(/\S/)))
+        const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
+        codeBlockStore.push(`\n[,bash]\n----\n${run.map(l => l.slice(indent).trimEnd()).join('\n')}\n----\n`)
+        result.push('')
+        result.push(placeholder)
+        result.push('')
+        i = j
+        continue
+      }
+    }
+
     if (
       (
         (prevNonBlank && /:\s*$/.test(prevNonBlank) && /^[ ]{2,}\S/.test(line)) ||
         (atChunkStart && /^[ ]{4,}\S/.test(line))
       ) &&
-      !/^[ ]{2,}(-|\*|\d+[.)])\s/.test(line) &&
+      // Lists stay lists, including AsciiDoc nested markers (** Throughput
+      // test, rpk cluster self-test start)
+      !/^[ ]{2,}(-|\*{1,5}|\.{1,5}|\d+[.)])\s/.test(line) &&
       !/^[ ]{2,}(--|rpk\s|\$\s)/.test(line)
     ) {
       const blockLines = []
@@ -919,10 +1010,26 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       // separating columns) are definition tables, not code: leave them for
       // the indented-table/YAML converters below.
       const alignedLines = blockLines.filter(l => /\S\s{2,}\S/.test(l.trim())).length
-      if (alignedLines < 2) {
-        const indent = Math.min(...blockLines.filter(l => l.trim() !== '').map(l => l.search(/\S/)))
+      // Source code is code however it is aligned: a Go struct's fields line
+      // up in columns too (rpk plugin's pluginHelp), and the table converter
+      // skips any text with a type declaration, so it would end up as prose.
+      const goDecl = /^\s*(?:type\s+\w+\s+(?:struct|interface)|func\b.*)\s*\{\s*$/.test(blockLines[0])
+      const indent = Math.min(...blockLines.filter(l => l.trim() !== '').map(l => l.search(/\S/)))
+      // Indented paragraphs of sentences are prose that the help text sets
+      // off by indenting (rpk redpanda start's environment variables), not
+      // a sample: dedent them and let the prose passes format them.
+      if (!goDecl && alignedLines < 2 && isIndentedProse(blockLines)) {
+        result.push(...blockLines.map(l => l.slice(indent)))
+        i = j
+        continue
+      }
+      if (alignedLines < 2 || goDecl) {
         const dedented = blockLines.map(l => l.slice(indent)).join('\n')
-        const codeBlock = `\n[,text]\n----\n${dedented}\n----\n`
+        // A shell command (source ..., command -v ...) is bash, like the
+        // rpk commands the branch below handles.
+        const shell = blockLines.every(l => l.trim() === '' || INDENTED_COMMAND_RE.test(l))
+        const language = goDecl ? 'go' : shell ? 'bash' : 'text'
+        const codeBlock = `\n[,${language}]\n----\n${dedented}\n----\n`
         const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
         codeBlockStore.push(codeBlock)
         result.push('')
@@ -937,7 +1044,24 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
     // e.g. "  --job-name test --labels ..."
     // e.g. "  rpk cluster info"
     // e.g. "  $ echo 'command'"
-    if (/^[ ]{2,}(--|rpk\s|\$\s)/.test(line) && !isListItemContinuation(lines, i)) {
+    // A "$" is a prompt only when a command follows it: "    $    match the
+    // end of the line" (rpk topic consume's unpack modifiers) is a table row
+    // whose key is "$".
+    // Rows of "<flag>  <lowercase explanation>" are a flag table, not a
+    // command (rpk transform logs: "--since=-1h   reads logs within the last
+    // hour"); leave them to the table converter.
+    const FLAG_ROW = /^[ ]{2,}-\S*(?: \S+)*?[ ]{2,}[a-z(]/
+    const flagTable = (() => {
+      let j = i
+      let rows = 0
+      while (j < lines.length && /^[ ]{2,}\S/.test(lines[j])) {
+        if (/\\\s*$/.test(lines[j])) return false
+        if (FLAG_ROW.test(lines[j])) rows++
+        j++
+      }
+      return rows >= 1 && rows * 2 >= j - i
+    })()
+    if (/^[ ]{2,}(--|rpk\s|\$ \S)/.test(line) && !flagTable && !isListItemContinuation(lines, i)) {
       // Collect all consecutive indented lines that look like command continuation
       // Strip trailing backslashes as we'll add them during join
       // Also strip leading "$ " shell prompt if present
@@ -945,12 +1069,19 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       // A line that starts with rpk or a prompt is the next command, unless
       // the line before it ends in a backslash. Joining it would publish two
       // examples as one broken command (rpk a \ rpk b).
+      // A run that starts with a flag rather than a command lists separate
+      // flag sets, one per line (rpk security acl's "--operation write,read
+      // --topic [topics]" / "--operation describe,read --group [group.id]"),
+      // so its lines are never joined unless the source continues them.
+      // In a command, a continuation line is joined with a backslash only
+      // when it is flags (it starts with -) or the source line ended in one.
+      const flagSets = /^[ ]{2,}--/.test(line)
       const startsCommand = []
       let continued = /\\\s*$/.test(line)
       let j = i + 1
       while (j < lines.length && /^[ ]{2,}\S/.test(lines[j]) && !/^[ ]{2,}-\s+[A-Z]/.test(lines[j])) {
         // Continue if indented and not a markdown list item (dash followed by capital letter = prose)
-        const newCommand = !continued && /^[ ]{2,}(rpk\s|\$\s)/.test(lines[j])
+        const newCommand = !continued && (flagSets || /^[ ]{2,}(rpk\s|\$\s)/.test(lines[j]) || !/^[ ]{2,}-/.test(lines[j]))
         startsCommand[codeLines.length] = newCommand
         const codeLine = lines[j].trim().replace(/\s*\\$/, '')
         codeLines.push(newCommand ? codeLine.replace(/^\$\s+/, '') : codeLine)
@@ -1052,41 +1183,86 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
 function convertMarkdownLists(text) {
   if (!text) return text
 
-  // Find and convert markdown-style indented lists
-  // Pattern: text followed by newline + spaces + dash + space (first item)
-  // then more items with same pattern
-  //
-  // We use a single regex that:
-  // 1. Matches the text before the list (group 1)
-  // 2. Captures all the list items together
-  // 3. Converts dashes to asterisks and removes indentation
-
-  // Process the text to find list blocks
+  // Help text writes bullets as "  - item" or "  * item", often straight
+  // after a lead-in line with no blank line between them, and nests them by
+  // indenting deeper ("* One or more jobs still running" /
+  // "  * Returns the IDs..."). AsciiDoc reads a bullet line that follows a
+  // paragraph line as more of the paragraph, and ignores indentation, so:
+  // - a list gets a blank line before its first item and after its last;
+  // - each item moves to column 0, with one more * per level of indent;
+  // - an explicit nested marker (**, ***) keeps its level.
+  // Wrapped continuation lines stay with their item.
   const lines = text.split('\n')
   const result = []
+  const ITEM_RE = /^([ \t]*)(-|\*{1,5})[ \t]+(\S.*)$/
+  // A "-" item must be indented: "- " at column 0 is left as written.
+  const itemOf = line => {
+    const m = line.match(ITEM_RE)
+    if (!m || (m[1] === '' && m[2] === '-')) return null
+    return { indent: m[1].replace(/\t/g, '    ').length, marker: m[2], text: m[3] }
+  }
+
   let i = 0
-
   while (i < lines.length) {
-    const line = lines[i]
-
-    // Check if this line starts a markdown-style list item (indented dash)
-    if (/^[ \t]+-[ \t]+/.test(line)) {
-      // We found a list item - check if we need a blank line before it
-      // (need blank line if previous line is not empty and not a list item)
-      if (result.length > 0) {
-        const prevLine = result[result.length - 1]
-        if (prevLine !== '' && !/^\* /.test(prevLine)) {
-          result.push('') // Add blank line before list
-        }
-      }
-
-      // Convert this item: remove leading whitespace, change - to *
-      const converted = line.replace(/^[ \t]+-[ \t]+/, '* ')
-      result.push(converted)
-    } else {
-      result.push(line)
+    if (!itemOf(lines[i])) {
+      result.push(lines[i])
+      i++
+      continue
     }
-    i++
+    // Collect the list: items, their wrapped continuation lines, and blank
+    // lines between items.
+    const entries = []
+    while (i < lines.length) {
+      const item = itemOf(lines[i])
+      if (item) {
+        entries.push({ ...item, rest: [] })
+        i++
+      } else if (lines[i].trim() === '') {
+        let k = i
+        while (k < lines.length && lines[k].trim() === '') k++
+        if (k >= lines.length || !itemOf(lines[k])) break
+        entries.push({ blank: true })
+        i = k
+      } else if (/^\s/.test(lines[i])) {
+        entries[entries.length - 1].rest.push(lines[i])
+        i++
+      } else {
+        break
+      }
+    }
+    const items = entries.filter(e => !e.blank)
+    // A first item at column 0 whose siblings all sit at one deeper indent
+    // lost its indent in an earlier edit (an override copied from a page
+    // where the first line was trimmed): they are one flat list. A real
+    // parent has siblings of its own or ends in a colon.
+    if (items.length > 1 && !/:\s*$/.test(items[0].text) && items[0].marker.length === 1) {
+      const rest = items.slice(1)
+      if (rest.every(it => it.marker.length === 1 && it.indent === rest[0].indent && it.indent > items[0].indent)) {
+        items[0].indent = rest[0].indent
+      }
+    }
+    const indents = []
+    for (const it of items) {
+      if (it.marker.length > 1) {
+        it.depth = it.marker.length
+        indents.length = it.depth - 1
+        indents.push(it.indent)
+      } else {
+        while (indents.length && it.indent < indents[indents.length - 1]) indents.pop()
+        if (!indents.length || it.indent > indents[indents.length - 1]) indents.push(it.indent)
+        it.depth = indents.length
+      }
+    }
+    if (result.length > 0 && result[result.length - 1].trim() !== '') result.push('')
+    for (const e of entries) {
+      if (e.blank) {
+        result.push('')
+        continue
+      }
+      result.push(`${'*'.repeat(e.depth)} ${e.text}`, ...e.rest)
+    }
+    // Unindented text after the last item starts a new paragraph
+    if (i < lines.length && lines[i].trim() !== '') result.push('')
   }
 
   return result.join('\n')
@@ -1120,17 +1296,22 @@ function convertNumberedListsToAsciiDoc(text, options = {}) {
 
     // Check if this line starts a numbered list (indented number followed by period and space)
     // Pattern: spaces, then 1-3 digits, period, space, content
-    if (/^[ \t]+(\d{1,3})\.\s+.+/.test(line)) {
+    // An unindented list must start at 1 ("This command performs an
+    // operation that:\n1. Rejects all writes...", rpk cluster storage
+    // unmount), so a wrapped line that happens to start with a number is
+    // not taken for one.
+    const start = line.match(/^([ \t]*)(\d{1,3})\.\s+.+/)
+    if (start && (start[1] !== '' || start[2] === '1')) {
       // Found potential list start - collect consecutive numbered items
       const listLines = [line]
       let j = i + 1
-      let expectedNum = parseInt(line.match(/^[ \t]+(\d{1,3})\./)[1]) + 1
+      let expectedNum = parseInt(start[2]) + 1
 
       while (j < lines.length) {
         const nextLine = lines[j]
 
         // Check if it's the next numbered item
-        const nextMatch = nextLine.match(/^[ \t]+(\d{1,3})\.\s+.+/)
+        const nextMatch = nextLine.match(/^[ \t]*(\d{1,3})\.\s+.+/)
         if (nextMatch && parseInt(nextMatch[1]) === expectedNum) {
           listLines.push(nextLine)
           expectedNum++
@@ -1139,7 +1320,7 @@ function convertNumberedListsToAsciiDoc(text, options = {}) {
         // Allow blank lines within the list
         else if (/^[ \t]*$/.test(nextLine) && j + 1 < lines.length) {
           const afterBlank = lines[j + 1]
-          const afterMatch = afterBlank.match(/^[ \t]+(\d{1,3})\.\s+.+/)
+          const afterMatch = afterBlank.match(/^[ \t]*(\d{1,3})\.\s+.+/)
           if (afterMatch && parseInt(afterMatch[1]) === expectedNum) {
             listLines.push(nextLine) // Include blank line
             j++
@@ -1165,10 +1346,12 @@ function convertNumberedListsToAsciiDoc(text, options = {}) {
             result.push(listLine) // Keep blank lines
           } else {
             // Remove indentation and number, replace with '.'
-            const content = listLine.replace(/^[ \t]+\d{1,3}\.\s+/, '')
+            const content = listLine.replace(/^[ \t]*\d{1,3}\.\s+/, '')
             result.push(`. ${content}`)
           }
         }
+        // Text straight after the last item starts a new paragraph
+        if (j < lines.length && /^\S/.test(lines[j])) result.push('')
 
         i = j
         continue
@@ -1394,7 +1577,11 @@ function convertIndentedTablesToAsciiDoc(text, options = {}) {
         // as rpk topic consume's int16  ("half word"), are not a column.
         const alignedColumns = [...startCounts.values()].filter(n => n >= 2 && n * 2 >= columnStarts.length).length
         const secondStarts = new Set(columnStarts.map(starts => starts[0]))
-        const multiColumn = alignedColumns >= 2 || (alignedColumns >= 1 && secondStarts.size > 1)
+        // A first row of three or more all-caps column names is the header
+        // of sample output, however its rows line up (rpk cluster
+        // maintenance status pads one column a space off).
+        const headerRow = parsedRows.length > 0 && parsedRows[0].length >= 3 && OUTPUT_HEADER_ROW_RE.test(parsedRows[0].join('  '))
+        const multiColumn = headerRow || alignedColumns >= 2 || (alignedColumns >= 1 && secondStarts.size > 1)
         if (parsedRows.length >= 2 && multiColumn) {
           const indents = tableLines.filter(l => l.trim()).map(l => l.match(/^[ \t]*/)[0].length)
           const strip = Math.min(...indents)
@@ -1480,10 +1667,14 @@ function applyTextTransformations(text, customTransformations, options = {}) {
  * @param {Object|null} customTransformations
  * @returns {string}
  */
+// An indented example line: two or more spaces, or a tab (gofmt-style help
+// text such as rpk cluster connections list indents with one tab).
+const INDENTED_EXAMPLE_RE = /^(?:\t|\s{2,})\S/
+
 function applyTextTransformationsToExamples(text, customTransformations) {
   if (!text || !customTransformations?.replacements) return text
   return text.split('\n').map(line =>
-    /^[ ]{2,}\S/.test(line)
+    INDENTED_EXAMPLE_RE.test(line)
       ? applyTextTransformations(line, customTransformations, { code: true })
       : applyTextTransformations(line, customTransformations)
   ).join('\n')
@@ -1558,6 +1749,60 @@ function replaceOutsideCodeSpans(text, regex, replacement) {
     if (addsTicks && (inSpan || ticksIn % 2 === 1)) return match
     return expanded
   })
+}
+
+// One item of an enumeration: a code span, a protected inline-code
+// placeholder, or a single lowercase word.
+const ENUM_ITEM = '(?:`[^`\\s]+`|__INLINE_CODE_\\d+__|[a-z][a-z0-9_-]*)'
+const ENUM_SEP = '(?:,[ \\t]+(?:(?:or|and)[ \\t]+)?|[ \\t]+(?:or|and)[ \\t]+)'
+const ENUM_RUN_RE = new RegExp(`(?<![\\w\`.-])${ENUM_ITEM}(?:${ENUM_SEP}${ENUM_ITEM}){2,}(?![\\w\`-]|\\.\\w)`, 'g')
+const ENUM_BULLET_RE = new RegExp(`^(\\*{1,5} )(${ENUM_ITEM})(\\.?)$`)
+
+/**
+ * Wrap every bare word of an enumeration when another of its items is a
+ * code span that holds a snake_case name. An enumeration is three or more
+ * single-word items joined by commas (with an optional "or" or "and"
+ * before the last), or a run of three or more bullets that are one word
+ * each. A list with no snake_case code item is left as written.
+ * @param {string} text
+ * @param {function(string): boolean} isIdentifierCode - Whether a code item
+ *   (a span or a placeholder) holds a snake_case name
+ * @returns {string}
+ */
+function wrapWholeEnumerations(text, isIdentifierCode) {
+  const isCode = item => item.startsWith('`') || item.startsWith('__INLINE_CODE_')
+  const wrap = items => items.some(it => isCode(it) && isIdentifierCode(it)) && items.some(it => !isCode(it))
+  const out = text.replace(ENUM_RUN_RE, (run, offset, whole) => {
+    const parts = run.split(new RegExp(`(${ENUM_SEP})`))
+    const items = parts.filter((_, k) => k % 2 === 0)
+    // "or" or "and" at a line end is a separator the next line completes
+    if (items.some(it => it === 'or' || it === 'and')) return run
+    // A capitalized word before the first item makes it part of a noun
+    // phrase ("Display name, description, tags, `idle_timeout`").
+    if (/[A-Z][a-z]*[ \t]+$/.test(whole.slice(Math.max(0, offset - 30), offset))) return run
+    // An article or determiner before the first item makes it a noun in
+    // a sentence ("updates the topic, `cleanup_policy`, and `retention_ms`
+    // values"), not a value.
+    if (/\b(?:the|a|an|this|that|these|those|its|your|each|every)[ \t]+$/i.test(whole.slice(Math.max(0, offset - 30), offset))) return run
+    if (!wrap(items)) return run
+    return parts.map((part, k) => (k % 2 === 0 && !isCode(part) ? `\`${part}\`` : part)).join('')
+  })
+  const lines = out.split('\n')
+  for (let i = 0; i < lines.length; i++) {
+    let j = i
+    while (j < lines.length && ENUM_BULLET_RE.test(lines[j])) j++
+    if (j - i >= 3) {
+      const matches = lines.slice(i, j).map(l => l.match(ENUM_BULLET_RE))
+      if (wrap(matches.map(m => m[2]))) {
+        for (let k = i; k < j; k++) {
+          const [, marker, item, dot] = matches[k - i]
+          if (!isCode(item)) lines[k] = `${marker}\`${item}\`${dot}`
+        }
+      }
+    }
+    if (j > i) i = j - 1
+  }
+  return lines.join('\n')
 }
 
 /**
@@ -1833,8 +2078,8 @@ function formatDescription(desc, customTransformations = null, options = {}) {
     // Fix fragmented backticks like `rpk` `--version` → rpk --version
     .replace(/`rpk`\s*`(--?[a-z][-a-z0-9]*)`/gi, 'rpk $1')
     // Remove single quotes around flags: '--flag' → --flag (backticks added later)
-    // Also handles '--flag/-f', '--flag help', and similar patterns
-    .replace(/'(--[a-z][-a-z0-9]*(?:\/-[a-z])?(?:\s+\w+)?)'/gi, '$1')
+    // Also handles '--flag=value', '--flag/-f', '--flag help', and similar patterns
+    .replace(/'(--[a-z][-a-z0-9]*(?:=[^'\s]+)?(?:\/-[a-z])?(?:\s+\w+)?)'/gi, '$1')
     .replace(/'(-[a-z])'/gi, '$1')
     // Single-quoted constants are code: state and enum names such as
     // 'FAILED_OVER' or 'ACTIVE' (rpk shadow failover). Uppercase only, so
@@ -1962,14 +2207,17 @@ function formatDescription(desc, customTransformations = null, options = {}) {
       // and every segment of a dotted name (--local-config.a.b=false).
       // A flag family glob (--teams-*) is one span too, as a passthrough:
       // two plain spans holding * render the text between them in bold.
-      return part.replace(/(?<!rpk\s)(--[a-z][-a-z0-9]*(?:\.[a-z][-a-z0-9]*)*(?:=[^\s,;.)\]]+)?)(?<=-)(\*)|(?<!rpk\s)(--[a-z][-a-z0-9]*(?:\.[a-z][-a-z0-9]*)*(?:=[^\s,;.)\]]+)?)/gi,
+      // A quote never belongs to the value: it closes a quoted flag.
+      return part.replace(/(?<!rpk\s)(--[a-z][-a-z0-9]*(?:\.[a-z][-a-z0-9]*)*(?:=[^\s,;.)\]']+)?)(?<=-)(\*)|(?<!rpk\s)(--[a-z][-a-z0-9]*(?:\.[a-z][-a-z0-9]*)*(?:=[^\s,;.)\]']+)?)/gi,
         (match, globFlag, star, flag) => globFlag ? `\`+${globFlag}*+\`` : `\`${flag}\``)
     } else {
       // Inside backticks - don't modify
       return part
     }
   }).join('`')
-  result = result.replace(/(?<!`|-)(-[a-zA-Z])(?![a-zA-Z-])/g, '`$1`')
+  // A short flag starts a token and ends it: the -v in guardrails-v2 is part
+  // of a name, not a flag.
+  result = result.replace(/(?<![\w`-])(-[a-zA-Z])(?![\w-])/g, '`$1`')
 
   // A bare command followed by its flags ("run rpk topic list -r") is one
   // command, but the passes above wrap the command path and each flag
@@ -2026,6 +2274,13 @@ function formatDescription(desc, customTransformations = null, options = {}) {
   // lint rule missing-inline-code, which is why the rpk and connect
   // surfaces declare these kinds in convention.auto_inline_code.
   result = formatInlineCode(result, { kinds: ['identifier', 'path'] })
+
+  // The identifier pass wraps the snake_case items of an enumeration and
+  // leaves the one-word items bare ("one of disabled, `write_only`,
+  // `read_only`, full, `read_replica`"; rpk redpanda tune's "* clocksource"
+  // between "* `aio_events`" and "* `disk_irq`"). Items of one list are one
+  // kind of value: set all of them as code.
+  result = wrapWholeEnumerations(result, code => /_/.test(code.replace(/__INLINE_CODE_(\d+)__/g, (m, n) => inlineCode[n] || '')))
 
   // Add backticks around standalone "rpk" (at end of phrase, before punctuation)
   // Also exclude rpk inside paths (preceded by /) and inside a dotted name
@@ -2114,6 +2369,16 @@ function formatDescription(desc, customTransformations = null, options = {}) {
     return '|' + cellContent.replace(/(?<!\\)\{([a-z_][a-z0-9_]*)\}/g, '\\{$1}')
   })
 
+  // A Value/Description table sets its value column in monospace (1m), so
+  // code spans the flag and path passes added inside a value cell nest code
+  // inside code ("|`-t` 2022-02-14:1h", rpk topic analyze). Drop them; the
+  // cell already reads as code. A passthrough span (`+...+`) stays: it
+  // keeps {word} from being read as an attribute.
+  result = result.replace(/^\[cols="1m,1a"\]\n\|===\n[\s\S]*?\n\|===$/gm, table => table.replace(
+    /^\|(.*?) \|(?=\S)/gm,
+    (row, value) => `|${value.replace(/`(?!\+)([^`]+)`/g, '$1')} |`
+  ))
+
   // Remove trailing period after backticked commands on their own line
   // e.g., "`rpk cluster status`." → "`rpk cluster status`"
   // Only consume trailing spaces, not newlines (to preserve paragraph breaks)
@@ -2184,7 +2449,7 @@ function formatExamples(text) {
 
   while (i < lines.length) {
     const line = lines[i]
-    const isIndented = /^\s{2,}\S/.test(line)
+    const isIndented = INDENTED_EXAMPLE_RE.test(line)
 
     if (isIndented && line.trim().startsWith('#')) {
       // Comment line — render as a description paragraph outside the code block
@@ -2199,7 +2464,7 @@ function formatExamples(text) {
       // indent rather than trimming each line, so multi-line commands with
       // backslash continuations keep their relative indentation.
       const run = []
-      while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !lines[i].trim().startsWith('#')) {
+      while (i < lines.length && INDENTED_EXAMPLE_RE.test(lines[i]) && !lines[i].trim().startsWith('#')) {
         run.push(lines[i])
         i++
       }
@@ -2252,48 +2517,58 @@ function filterExamples(text, excludePatterns) {
   if (!text || !excludePatterns || excludePatterns.length === 0) return text
 
   const patterns = excludePatterns.map(p => new RegExp(p, 'i'))
+  const matches = s => patterns.some(pattern => pattern.test(s))
+  const isCommand = l => INDENTED_EXAMPLE_RE.test(l) && !l.trim().startsWith('#')
   const lines = text.split('\n')
   const filteredLines = []
   let i = 0
 
+  // Filter whole examples. An example is its caption (prose lines, or
+  // indented "# comment" lines as rpk ai and rpk k8s write them) and the
+  // indented commands after it. Each command is matched on its own, joined
+  // across trailing backslashes, so excluding one command of a run keeps
+  // the others. A caption that matches drops its whole example, and a
+  // caption whose commands are all dropped goes with them.
   while (i < lines.length) {
-    const line = lines[i]
-    const nextLine = lines[i + 1] || ''
-
-    // Check if next line is an indented command (2+ spaces)
-    if (/^\s{2,}\S/.test(nextLine)) {
-      // This is a description + command pair
-      const shouldExclude = patterns.some(pattern =>
-        pattern.test(line) || pattern.test(nextLine.trim())
-      )
-      if (!shouldExclude) {
-        filteredLines.push(line)
-        filteredLines.push(nextLine)
-      }
-      i += 2
-    } else if (/^\s{2,}\S/.test(line)) {
-      // Standalone indented command
-      const shouldExclude = patterns.some(pattern => pattern.test(line.trim()))
-      if (!shouldExclude) {
-        filteredLines.push(line)
-      }
+    if (lines[i].trim() === '') {
+      filteredLines.push(lines[i])
       i++
-    } else if (line.trim() === '') {
-      // Blank line - keep it unless previous content was excluded
-      filteredLines.push(line)
-      i++
-    } else {
-      // Regular line (description without following command, etc.)
-      const shouldExclude = patterns.some(pattern => pattern.test(line))
-      if (!shouldExclude) {
-        filteredLines.push(line)
-      }
-      i++
+      continue
     }
+    const caption = []
+    while (i < lines.length && lines[i].trim() !== '' && !isCommand(lines[i])) caption.push(lines[i++])
+    const commands = []
+    while (i < lines.length && isCommand(lines[i])) {
+      const command = [lines[i++]]
+      while (/\\\s*$/.test(command[command.length - 1]) && i < lines.length && lines[i].trim() !== '') command.push(lines[i++])
+      commands.push(command)
+    }
+    if (caption.some(l => matches(l.trim()))) continue
+    const kept = commands.filter(command => !matches(command.map(l => l.trim()).join(' ')))
+    if (commands.length > 0 && kept.length === 0) continue
+    filteredLines.push(...caption, ...kept.flat())
   }
 
-  // Clean up multiple consecutive blank lines
-  return filteredLines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  // Clean up multiple consecutive blank lines. Trim blank lines only, so the
+  // first example keeps its indentation.
+  return trimBlankLines(filteredLines.join('\n').replace(/\n(?:[ \t]*\n){2,}/g, '\n\n'))
+}
+
+// A column header row of sample output: two or more all-caps tokens
+// separated by runs of 2+ spaces ("PARTITION      MOVING-TO  COMPLETION-%").
+const OUTPUT_HEADER_ROW_RE = /^[ \t]*[A-Z][A-Z0-9_%-]*(?:[ ]{2,}[A-Z][A-Z0-9_%-]*)+[ \t]*$/
+
+/**
+ * Whether lines[i] is the title of a sample output table: an all-caps line
+ * underlined with = or -, followed by a column header row.
+ * @param {string[]} lines
+ * @param {number} i
+ * @returns {boolean}
+ */
+function isUnderlinedOutputTitle(lines, i) {
+  return /^[A-Z][A-Z0-9 &/-]*[A-Z0-9]$/.test(lines[i] || '') &&
+    /^\s*(={3,}|-{3,})\s*$/.test(lines[i + 1] || '') &&
+    OUTPUT_HEADER_ROW_RE.test(lines[i + 2] || '')
 }
 
 /**
@@ -2336,6 +2611,11 @@ function parseDescriptionSections(desc) {
         if (/^\$\s/.test(lines[p])) { headerMatch = null; break }
       }
     }
+    // So is an underlined all-caps title whose next line is a column header
+    // row ("REALLOCATION FAILURE DETAILS" / "====" / "PARTITION    REASON",
+    // rpk cluster brokers decommission-status): sample output, even with no
+    // "$ command" before it.
+    if (headerMatch && isUnderlinedOutputTitle(lines, i)) headerMatch = null
     if (headerMatch) {
       // Help text often underlines section titles with a run of = or -
       // characters. Consume the underline: left in the content, a line of
@@ -2411,69 +2691,110 @@ function ensurePeriod(desc) {
   const trimmed = desc.trim()
   if (!trimmed) return ''
 
-  // A literal block (....) can hold blank lines. Leave it whole and add
-  // periods only to the text around it.
-  if (/^\.\.\.\.$/m.test(trimmed)) {
-    return trimmed
-      .split(/(^\.\.\.\.\n[\s\S]*?\n\.\.\.\.$)/m)
-      .map((part, i) => (i % 2 ? part : ensurePeriod(part)))
-      .filter(Boolean)
-      .join('\n\n')
+  // Delimited blocks (----, ....) are verbatim and can hold blank lines, so
+  // split them out before splitting the text into paragraphs. Splitting on
+  // blank lines first added a period to, and dropped the indent of, a chunk
+  // inside a listing.
+  const parts = splitDelimitedBlocks(trimmed)
+  // Each piece remembers whether a blank line came before it, so a line
+  // that directly follows a block (endif::[] after a listing) stays there.
+  const out = []
+  parts.forEach((part, idx) => {
+    if (part.block) {
+      out.push({ text: part.text, tight: idx > 0 && !part.gapBefore })
+      return
+    }
+    // A paragraph that runs straight into a block and resumes after it in
+    // lowercase is one sentence ("...the returned root directory in" /
+    // path / "where revision is..."). It needs no period before the block.
+    const next = parts[idx + 1]
+    const after = parts[idx + 2]
+    const continuesAfterBlock = next && next.block && after && !after.block && /^[a-z]/.test(after.text.trim())
+    const paragraphs = part.text.split(/\n\s*\n/).map(p => p.trim()).filter(Boolean)
+    paragraphs.forEach((p, n) => {
+      const last = n === paragraphs.length - 1
+      out.push({ text: last && continuesAfterBlock ? p : ensureParagraphPeriod(p), tight: n === 0 && idx > 0 && !part.gapBefore })
+    })
+  })
+  return out.map((o, i) => (i === 0 ? '' : o.tight ? '\n' : '\n\n') + o.text).join('')
+}
+
+// A bulleted list item line (-, *, **). A numbered list still gets a
+// closing period on its last item, as it always has.
+const BULLET_LINE_RE = /^\s*(?:-|\*{1,5})\s+\S/
+
+/**
+ * Add a closing period to one paragraph of prose, if it needs one.
+ * @param {string} p - Paragraph, trimmed
+ * @returns {string}
+ */
+function ensureParagraphPeriod(p) {
+  // Don't modify lines that are clearly code or formatting (start with special chars)
+  // Also skip list items (bullets and numbered lists)
+  if (/^[|=\[\]*\-0-9]/.test(p)) return p
+  // A preprocessor directive (endif::[]) is markup, not a sentence
+  if (/^(?:ifn?def|ifeval|endif)::.*\]$/.test(p.split('\n').pop().trim())) return p
+  // Only the end of the paragraph can need a period. A paragraph that holds
+  // a list keeps its lines as written: a line before a list item, or a line
+  // inside one, is usually a wrapped sentence ("...use 'tiered_v2', and" /
+  // "updates the default..."), and a period there broke it in two.
+  const lines = p.split('\n')
+  if (lines.some((l, i) => i > 0 && BULLET_LINE_RE.test(l))) {
+    const lastItem = lines.reduce((acc, l, i) => (i > 0 && BULLET_LINE_RE.test(l) ? i : acc), -1)
+    // The paragraph ends inside the list (the last item, or a wrapped or
+    // indented continuation of it): list items keep their own punctuation.
+    const tail = lines.slice(lastItem + 1)
+    if (tail.length === 0 || tail.every(l => /^\s/.test(l))) return p
   }
+  // Colons introduce what follows and semicolons separate list items, so
+  // neither gets a period.
+  if (/[.!?:;]$/.test(p)) return p
+  // A paragraph that is only a backticked command is a command reference,
+  // not a sentence.
+  if (/^`[^`]+`$/.test(p)) return p
+  return p + '.'
+}
 
-  // Handle multi-paragraph descriptions - ensure each paragraph ends with punctuation
-  // Split on double newlines (paragraph breaks)
-  const paragraphs = trimmed.split(/\n\s*\n/)
-  const fixedParagraphs = paragraphs.map(p => {
-    const trimmedP = p.trim()
-    if (!trimmedP) return ''
-    // Don't modify code blocks or their delimiters
-    if (trimmedP.startsWith('----') || trimmedP.endsWith('----') || trimmedP.startsWith('[,')) {
-      return trimmedP
-    }
-    // Don't modify lines that are clearly code or formatting (start with special chars)
-    // Also skip list items (bullets and numbered lists)
-    if (/^[|=\[\]*\-0-9]/.test(trimmedP)) {
-      return trimmedP
-    }
-
-    // Check if paragraph contains list items - if so, process line by line
-    if (/\n\s*[-*]\s+/.test(trimmedP)) {
-      const lines = trimmedP.split('\n')
-      const fixedLines = lines.map(line => {
-        const trimmedLine = line.trim()
-        // Skip list items
-        if (/^[-*]\s+/.test(trimmedLine)) {
-          return line
-        }
-        // Skip empty lines
-        if (!trimmedLine) {
-          return line
-        }
-        // For non-list lines, add period if needed
-        if (!/[.!?:;]$/.test(trimmedLine)) {
-          return line + '.'
-        }
-        return line
-      })
-      return fixedLines.join('\n')
-    }
-
-    // Add period if paragraph doesn't end with sentence-ending punctuation
-    // Note: Colons indicate lists/code follow, so don't add period after them
-    // Semicolons in lists also shouldn't get periods
-    if (!/[.!?:;]$/.test(trimmedP)) {
-      // Special case: if the entire paragraph is just a backticked command (starts and ends with `),
-      // don't add a period - it's a command reference, not a sentence
-      if (/^`[^`]+`$/.test(trimmedP)) {
-        return trimmedP
+/**
+ * Split text into prose and delimited blocks. A block is a ---- or ....
+ * delimited listing with an optional attribute line ([,bash], [.no-copy])
+ * right before it, and runs to the matching closing delimiter.
+ * @param {string} text
+ * @returns {Array<{block: boolean, text: string}>}
+ */
+function splitDelimitedBlocks(text) {
+  const lines = text.split('\n')
+  const parts = []
+  let prose = []
+  let gapBefore = false
+  const flush = () => {
+    const leading = prose.length > 0 && prose[0].trim() === ''
+    const t = prose.join('\n').trim()
+    if (t) parts.push({ block: false, text: t, gapBefore: gapBefore || leading })
+    if (t) gapBefore = prose[prose.length - 1].trim() === ''
+    else if (prose.length) gapBefore = true
+    prose = []
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const delim = lines[i].trim()
+    if (delim === '----' || delim === '....') {
+      let close = i + 1
+      while (close < lines.length && lines[close].trim() !== delim) close++
+      if (close < lines.length) {
+        const block = []
+        if (prose.length && /^\[[^\]]*\]$/.test(prose[prose.length - 1].trim())) block.push(prose.pop())
+        flush()
+        block.push(...lines.slice(i, close + 1))
+        parts.push({ block: true, text: block.join('\n'), gapBefore })
+        gapBefore = false
+        i = close
+        continue
       }
-      return trimmedP + '.'
     }
-    return trimmedP
-  }).filter(p => p)
-
-  return fixedParagraphs.join('\n\n')
+    prose.push(lines[i])
+  }
+  flush()
+  return parts
 }
 
 /**
@@ -2558,6 +2879,10 @@ function capToTwoSentences(desc) {
   // Should both become: "Text ending with colon:"
   // The pattern matches: colon, optional whitespace/newlines, then indented content
   cleaned = cleaned.replace(/:\s*\n+[ \t]+.+$/s, ':')
+  // A list after a lead-in ends the summary too, at any indent: by this
+  // point formatDescription has moved "  - x" to "* x" at column 0, and an
+  // unindented "1. Rejects all writes" list never had an indent.
+  cleaned = cleaned.replace(/:[ \t]*\n+[ \t]*(?:-|\*{1,5}|\.{1,5}|\d+[.)])[ \t]+[\s\S]*$/, ':')
 
   // A paragraph break is a sentence boundary even when the paragraph has no
   // terminal punctuation (cobra short descriptions often lack one: "Generate
@@ -2624,10 +2949,20 @@ function capToTwoSentences(desc) {
     backticks.forEach(({ ph, original }) => {
       result = result.replace(ph, original)
     })
-    return result
+    // A lone lead-in ("Retrieve license information:") ends as a sentence
+    return result.replace(/:\s*$/, '.')
   }
 
   let result = sentences.slice(0, 2).join('')
+  // A summary that ends on a lead-in ("This command performs an operation
+  // that:") promises content the summary does not have. Keep the sentence
+  // before it, or end the lead-in itself as a sentence.
+  if (/:\s*$/.test(result)) {
+    const first = sentences[0]
+    result = sentences.length > 1 && /[.!?]\s*$/.test(first) && !/:\s*$/.test(first)
+      ? first
+      : result.replace(/:\s*$/, '.')
+  }
 
   // Restore decimal points
   result = result.replace(/__DECIMAL__/g, '.')
@@ -2926,9 +3261,68 @@ function updateNavFile(navFile, commands, resolvedOverrides, topLevelWithSubcomm
  * @param {Object} options - Generation options
  * @returns {Object} Generation result
  */
+/**
+ * Find the standalone binary name a plugin's help text uses for itself:
+ * the word that starts indented command lines in front of the plugin's own
+ * subcommands ("  rpai policy create ...", "  redpanda-connect run ..."),
+ * where a reader runs rpk <plugin>. Derived from the help text, so a new
+ * plugin needs no entry anywhere. Returns null when no word clearly
+ * dominates (fewer than three uses, or not more than twice the next one).
+ * @param {Object} pluginNode - Top-level plugin node of the command tree
+ * @returns {string|null}
+ */
+function derivePluginBinaryName(pluginNode) {
+  const subcommands = new Set((pluginNode.commands || []).map(c => c.name))
+  if (subcommands.size === 0) return null
+  const counts = new Map()
+  const visit = node => {
+    const text = `${node.description || ''}\n${node.examples || ''}`
+    for (const m of text.matchAll(/^[ \t]+(?:\$[ \t]+)?([a-z][\w.-]*)[ \t]+([a-z][\w-]*)/gm)) {
+      if (m[1] !== 'rpk' && subcommands.has(m[2])) counts.set(m[1], (counts.get(m[1]) || 0) + 1)
+    }
+    for (const child of node.commands || []) visit(child)
+  }
+  visit(pluginNode)
+  const ranked = [...counts.entries()].sort((a, b) => b[1] - a[1])
+  if (ranked.length === 0 || ranked[0][1] < 3) return null
+  if (ranked.length > 1 && ranked[0][1] <= 2 * ranked[1][1]) return null
+  return ranked[0][0]
+}
+
+/**
+ * Rewrite each managed plugin's standalone binary name to its rpk command
+ * (rpai -> rpk ai, redpanda-connect -> rpk connect) in the descriptions,
+ * examples, and flag descriptions of that plugin's subtree. A name inside a
+ * path, a dotted or hyphenated name, or a file name is left alone
+ * (~/.rpai, .rpai-skill-*, --rpai-verbose, redpanda-connect.yaml).
+ * @param {Object} tree - Raw command tree (not modified)
+ * @returns {Object} The tree, with rewritten copies of plugin subtrees
+ */
+function rewritePluginBinaryNames(tree) {
+  if (!tree || !Array.isArray(tree.commands)) return tree
+  const escape = s => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const commands = tree.commands.map(pluginNode => {
+    if (!KNOWN_PLUGINS.includes(pluginNode.name)) return pluginNode
+    const binary = derivePluginBinaryName(pluginNode)
+    if (!binary) return pluginNode
+    const re = new RegExp(`(?<![\\w.~/-])${escape(binary)}(?![\\w-]|\\.\\w)`, 'g')
+    const replacement = `rpk ${pluginNode.name}`
+    const rewrite = text => (typeof text === 'string' ? text.replace(re, replacement) : text)
+    const visit = node => ({
+      ...node,
+      description: rewrite(node.description),
+      ...(node.examples !== undefined && { examples: rewrite(node.examples) }),
+      ...(Array.isArray(node.flags) && { flags: node.flags.map(f => ({ ...f, description: rewrite(f.description) })) }),
+      ...(Array.isArray(node.commands) && { commands: node.commands.map(visit) })
+    })
+    return visit(pluginNode)
+  })
+  return { ...tree, commands }
+}
+
 async function generateRpkDocs(options = {}) {
   const {
-    tree,
+    tree: sourceTree,
     overrides,
     outputDir,
     cloudSecretDir, // Directory for rpk cloud and rpk security secret commands
@@ -2953,6 +3347,11 @@ async function generateRpkDocs(options = {}) {
     // committed pages keep one link form across regenerations.
     docsLinkContext = null
   } = options
+
+  // Plugin help text names the plugin's own binary (rpai, redpanda-connect)
+  // where a reader runs rpk ai or rpk connect. Rewrite it before any
+  // formatting, so block detection sees an rpk command.
+  const tree = rewritePluginBinaryNames(sourceTree)
 
   // Register partials
   const partialsDir = path.join(TEMPLATES_DIR)
@@ -3645,6 +4044,8 @@ module.exports = {
   shouldUsePartialDir,
   updateNavFile,
   KNOWN_PLUGINS,
+  derivePluginBinaryName,
+  rewritePluginBinaryNames,
   ROOT_ONLY_PLUGINS,
   PLUGIN_SHIM_COMMANDS,
   detectProtectedPlugins,
