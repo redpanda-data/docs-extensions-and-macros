@@ -154,6 +154,47 @@ Second example
       expect((result.match(/\[,bash\]/g) || []).length).toBe(2)
     })
 
+    test('tags a manifest under a file-name comment with its language', () => {
+      const input = [
+        '  # github.yaml',
+        '  name: egressCredentials/github',
+        '  allowed_hosts:',
+        '    - api.github.com',
+        '',
+        '  rpai egress-credential diff -f github.yaml',
+        '',
+        '  # config.json',
+        '  {"name": "x"}',
+        '',
+        '  # Apply github.yaml',
+        '  rpai egress-credential apply -f github.yaml'
+      ].join('\n')
+      const result = formatExamples(input)
+
+      expect(result).toContain('github.yaml\n[,yaml]\n----\nname: egressCredentials/github\nallowed_hosts:\n  - api.github.com\n----')
+      expect(result).toContain('[,bash]\n----\nrpai egress-credential diff -f github.yaml\n----')
+      expect(result).toContain('config.json\n[,json]\n----')
+      expect(result).toContain('Apply github.yaml\n[,bash]\n----')
+    })
+
+    test('reads a plus sign as part of a manifest file name', () => {
+      const result = formatExamples('  # config+prod.yaml\n  name: x')
+      expect(result).toContain('config+prod.yaml\n[,yaml]\n----\nname: x\n----')
+    })
+
+    test('a file-name comment does not tag a later command block', () => {
+      const input = [
+        '  # github.yaml',
+        '',
+        '`rpk ai x apply -f github.yaml`',
+        '',
+        '  rpk ai x list'
+      ].join('\n')
+      const result = formatExamples(input)
+      expect(result).not.toContain('[,yaml]')
+      expect(result).toContain('[,bash]\n----\nrpk ai x list\n----')
+    })
+
     test('handles empty/null input', () => {
       expect(formatExamples('')).toBe('')
       // formatExamples returns null for null input
