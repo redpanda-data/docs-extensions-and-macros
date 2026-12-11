@@ -3462,16 +3462,16 @@ programCli
  */
 programCli
   .command('detect-enterprise-gating')
-  .description('Find enterprise gating changes (license_required_feature values, config::enterprise<> wrappers and restricted values) in a core diff and print them as a doc-impact report')
+  .description('Find enterprise gating changes (license_required_feature values, config::enterprise<> wrappers and restricted values, inline license checks) in a core diff and print them as a doc-impact report')
   .requiredOption('--repo <path>', 'Path to a Redpanda core checkout. Nothing is cloned.')
   .requiredOption('--diff <base>', 'Base ref: changes in <base>...HEAD are inspected')
   .option('--format <format>', 'Output format: json or human', 'json')
   .option('--exclude <file>', 'File of already-dispatched findings, one "name change_kind" per line, to leave out of the report')
   .action((options) => {
     const { spawnSync } = require('child_process')
-    const { detectGatingChanges, buildDocImpact, withoutSent, enterprisePropertyNames, ENUM_HEADER, CONFIG_HEADER, CONFIG_SOURCE } = require('../tools/enterprise-features/detect-gating-changes')
+    const { detectGatingChanges, buildDocImpact, withoutSent, enterprisePropertyNames, ENUM_HEADER, CONFIG_HEADER, CONFIG_SOURCE, SOURCE_ROOT } = require('../tools/enterprise-features/detect-gating-changes')
     const empty = { findings: [] }
-    const result = spawnSync('git', ['diff', '--no-color', '--no-ext-diff', `${options.diff}...HEAD`, '--', ENUM_HEADER, CONFIG_HEADER, CONFIG_SOURCE], {
+    const result = spawnSync('git', ['diff', '--no-color', '--no-ext-diff', `${options.diff}...HEAD`, '--', ENUM_HEADER, CONFIG_HEADER, CONFIG_SOURCE, `${SOURCE_ROOT}*.cc`, `${SOURCE_ROOT}*.h`], {
       cwd: options.repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024
     })
     if (result.status !== 0) {
