@@ -1,10 +1,9 @@
 'use strict'
 
-const { retryWithBackoff, isRetryableGitHubError } = require('./retry-util')
-
 // How many of the most recent releases to read. Connect publishes patches to
 // older release lines alongside new releases, so the highest version is not
-// always the newest release, but it is always among the newest hundred.
+// always the newest release. This assumes the highest stable release is among
+// the newest hundred listed, drafts included when the token can see them.
 const RELEASE_PAGE_SIZE = 100
 
 // The tag of the highest stable Redpanda Connect release (vX.Y.Z), or null
@@ -16,34 +15,29 @@ const RELEASE_PAGE_SIZE = 100
 // docs build failed because v4.115.6 had no docs asset (DOC-2929). Every caller
 // wants the highest version: the docs asset, the latest-connect-version
 // attribute, update-connect-version, and check-sources.
+//
+// No retry here: the callers' clients already retry transient failures
+// through @octokit/plugin-retry, and connect-github.js deliberately does not
+// retry rate limits, so a rate-limited build falls back to git tags at once.
 module.exports = async (github, owner, repo, logger = null) => {
   const semver = require('semver')
 
-  return retryWithBackoff(
-    async () => {
-      const { data } = await github.rest.repos.listReleases({ owner, repo, per_page: RELEASE_PAGE_SIZE, page: 1 })
-      const stable = (Array.isArray(data) ? data : [])
-        .filter((release) => release && !release.draft && !release.prerelease && typeof release.tag_name === 'string')
-        .map((release) => ({ tag: release.tag_name, version: semver.valid(release.tag_name.replace(/^v/, '')) }))
-        .filter(({ version }) => version && !semver.prerelease(version))
-        .sort((a, b) => semver.rcompare(a.version, b.version))
-      return stable.length ? stable[0].tag : null
-    },
-    {
-      maxRetries: 3,
-      initialDelay: 1000,
-      shouldRetry: isRetryableGitHubError,
-      operationName: `Fetch the highest Redpanda Connect release from ${owner}/${repo}`
-    },
-    logger
-  ).catch((error) => {
+  try {
+    const { data } = await github.rest.repos.listReleases({ owner, repo, per_page: RELEASE_PAGE_SIZE, page: 1 })
+    const stable = (Array.isArray(data) ? data : [])
+      .filter((release) => release && !release.draft && !release.prerelease && typeof release.tag_name === 'string')
+      .map((release) => ({ tag: release.tag_name, version: semver.valid(release.tag_name.replace(/^v/, '')) }))
+      .filter(({ version }) => version && !semver.prerelease(version))
+      .sort((a, b) => semver.rcompare(a.version, b.version))
+    return stable.length ? stable[0].tag : null
+  } catch (error) {
     if (logger) {
       logger.error(error)
     } else {
       console.error(error)
     }
     return null
-  })
+  }
 }
 
 module.exports.RELEASE_PAGE_SIZE = RELEASE_PAGE_SIZE

@@ -56,7 +56,7 @@ describe('getLatestConnect', () => {
     await expect(getLatestConnect(github, 'redpanda-data', 'connect', logger)).resolves.toBeNull()
   })
 
-  it('returns null and logs the error when the lookup fails with an error it does not retry', async () => {
+  it('returns null and logs the error when the lookup fails', async () => {
     const error = Object.assign(new Error('Not Found'), { status: 404 })
     github.rest.repos.listReleases.mockRejectedValue(error)
 
@@ -65,20 +65,31 @@ describe('getLatestConnect', () => {
     expect(logger.error).toHaveBeenCalledWith(error)
   })
 
-  it('retries a server error and returns the tag once the lookup succeeds', async () => {
-    jest.useFakeTimers()
+  // The client's own retry plugin handles transient failures. A second retry
+  // layer here would stack backoffs and retry rate limits that the client
+  // deliberately does not, delaying the git-tag fallback.
+  it('makes one call on a rate limit or a server error, leaving retries to the client', async () => {
+    for (const error of [
+      Object.assign(new Error('API rate limit exceeded'), { status: 403 }),
+      Object.assign(new Error('Too Many Requests'), { status: 429 }),
+      Object.assign(new Error('Bad Gateway'), { status: 502 })
+    ]) {
+      github.rest.repos.listReleases.mockReset().mockRejectedValue(error)
+
+      await expect(getLatestConnect(github, 'redpanda-data', 'connect', logger)).resolves.toBeNull()
+      expect(github.rest.repos.listReleases).toHaveBeenCalledTimes(1)
+    }
+  })
+
+  it('logs to the console when no logger is passed', async () => {
+    const spy = jest.spyOn(console, 'error').mockImplementation(() => {})
     try {
-      github.rest.repos.listReleases
-        .mockRejectedValueOnce(Object.assign(new Error('Bad Gateway'), { status: 502 }))
-        .mockResolvedValueOnce({ data: [release('v4.123.0')] })
+      github.rest.repos.listReleases.mockRejectedValue(new Error('boom'))
 
-      const result = getLatestConnect(github, 'redpanda-data', 'connect', logger)
-      await jest.runAllTimersAsync()
-
-      await expect(result).resolves.toBe('v4.123.0')
-      expect(github.rest.repos.listReleases).toHaveBeenCalledTimes(2)
+      await expect(getLatestConnect(github, 'redpanda-data', 'connect')).resolves.toBeNull()
+      expect(spy).toHaveBeenCalledTimes(1)
     } finally {
-      jest.useRealTimers()
+      spy.mockRestore()
     }
   })
 })
