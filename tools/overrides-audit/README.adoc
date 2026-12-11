@@ -178,13 +178,13 @@ JSON (default): `{ surface, overrides_file, extracted_file, manifest, summary, c
 |`REVIEW`
 |Written in AsciiDoc block syntax (`[,bash]` / `----` / `\|===` / `== Heading`): help text carries code and tables as indented lines, so it cannot go upstream as written and cannot be auto-retired. Also dead overrides the generator never applies: the command is missing from `raw_tree` (stale override or a plugin absent from the snapshot); the command has no generated page (root `rpk`, `exclude: true`; a protected plugin is REVIEW as not compared instead); or the flag is not on the command in `raw_tree` (`rpk --config` and `rpk --verbose` are global flags rendered without overrides, and the override may name a flag that was renamed). Flag metadata on such a flag is REVIEW for the same reason.
 
-|`seeAlso`, `pageAliases`, `content`, `platforms`, `selfHostedOnly`, `cloudOnly`, `introducedInVersion`, `pageAttributes`, `$refs` (unless every definition it reaches is dead), `_note`, `prerequisites`, `descriptionScope`, `appendToDescription`, `exclude`, `asPartial`, `excludeFlags`, `excludeExamples`, `aliases`, `aliasNotes`, deprecation fields, `flags.<flag>.<anything but description>` on a flag the command has
+|`seeAlso`, `pageAliases`, `content`, `platforms`, `selfHostedOnly`, `cloudOnly`, `introducedInVersion`, `pageAttributes`, `_note`, `prerequisites`, `descriptionScope`, `appendToDescription`, `exclude`, `asPartial`, `excludeFlags`, `excludeExamples`, `aliases`, `aliasNotes`, deprecation fields, `flags.<flag>.<anything but description>` on a flag the command has
 |`KEEP`
 |Docs-site structure the help text has no slot for.
 
 |`definitions/<name> --<flag>` (`flags.description`)
 |`REVIEW`
-|Dead override. `resolveReferences` merges a command-level `$refs` target at the top level of the command entry, but `mergeCommandOverrides` reads only the entry's `flags`, so the definition text never reaches a page. The note counts the referencing commands and says whether any of them has the flag in `raw_tree`; when none does, delete the definition and the `$refs` entries that point to it. A command's `$refs` is REVIEW as dead too when every definition it reaches is dead, because a `$refs` entry left pointing at a deleted definition logs an error on every generate run. A definition that something reaches through `$ref` is `KEEP`.
+|Dead override. The generator does not support a command-level `$refs`, so the definition text never reaches a page, and a command's `$refs` is REVIEW as dead too. The note counts the referencing commands and says whether any of them has the flag in `raw_tree`; when none does, delete the definition and the `$refs` entries that point to it. A definition that something reaches through `$ref` is `KEEP`.
 
 |`textTransformations` (`replacements`, `inlineCode`)
 |`KEEP`

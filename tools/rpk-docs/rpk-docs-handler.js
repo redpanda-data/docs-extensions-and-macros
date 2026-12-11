@@ -2597,7 +2597,9 @@ async function handleRpkDocsGeneration(options = {}) {
         jsonData.tree = enhancedTree
         jsonData.plugin_versions = pluginVersions
         jsonData.plugin_flag_sources = refreshFlagSources
-        jsonData.generated_at = new Date().toISOString()
+        // Keep the baseline generated_at. A plugin refresh changes only its
+        // own subtree and plugin_versions entry; stamping a new time on the
+        // shared top-level line would make every parallel plugin PR conflict.
         saveVersionedJson(jsonData, rpkVersion, dataDir)
       }
 
@@ -3246,18 +3248,26 @@ function generatePRSummary(options) {
       change => `- \`${change.path}\``)
   }
 
-  // Override validation: entries referencing commands the tree lacks do
-  // nothing silently, so surface them where they become actionable
+  // Override validation: entries that apply nothing (unknown commands or
+  // flags), freeze help text that upstream already fixed, or repeat help
+  // text on the same page. Surface them where they become actionable.
   if (overrideValidation && overrideValidation.errors && overrideValidation.errors.length > 0) {
+    const errs = overrideValidation.errors
+    const MAX_LISTED = 40
     lines.push('### Override Validation')
     lines.push('')
-    lines.push(`⚠ ${overrideValidation.errors.length} override entr${overrideValidation.errors.length === 1 ? 'y' : 'ies'} did not apply (unknown command paths — stale entries in the overrides file):`)
+    lines.push(`⚠ ${errs.length} override entr${errs.length === 1 ? 'y needs' : 'ies need'} fixing or deleting in rpk-overrides.json:`)
     lines.push('')
-    for (const err of overrideValidation.errors.slice(0, 10)) {
-      lines.push(`- ${typeof err === 'string' ? err : err.message || JSON.stringify(err)}`)
+    for (const err of errs.slice(0, MAX_LISTED)) {
+      if (typeof err === 'string') {
+        lines.push(`- ${err}`)
+      } else {
+        const where = err.context ? `\`${err.context}\`: ` : ''
+        lines.push(`- ${where}${(err.message || JSON.stringify(err)).split('\n')[0]}`)
+      }
     }
-    if (overrideValidation.errors.length > 10) {
-      lines.push(`- ... and ${overrideValidation.errors.length - 10} more`)
+    if (errs.length > MAX_LISTED) {
+      lines.push(`- ... and ${errs.length - MAX_LISTED} more`)
     }
     lines.push('')
   }

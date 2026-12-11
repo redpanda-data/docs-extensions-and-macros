@@ -178,125 +178,16 @@ function resolveReferences(obj, root, context = '', visited = new Set(), depth =
     return rest
   }
 
-  // Handle $refs array (merge multiple references)
-  // Order: $refs provide defaults, explicit properties override
-  if (obj.$refs && Array.isArray(obj.$refs)) {
-    const { $refs, ...rest } = obj
-    let merged = {}
-
-    // First, merge all $refs in order (later $refs override earlier ones)
-    for (let i = 0; i < $refs.length; i++) {
-      const ref = $refs[i]
-
-      // Check for cycles
-      if (visited.has(ref)) {
-        console.error(`ERROR: Circular reference detected in $refs: ${ref}`)
-        console.error(`  Context: ${context || 'root'}.$refs[${i}]`)
-        continue
-      }
-
-      if (!ref.startsWith('#/')) {
-        console.error(`ERROR: Invalid $refs entry: "${ref}" (must start with #/)`)
-        console.error(`  Context: ${context || 'root'}.$refs[${i}]`)
-        continue
-      }
-
-      const refPath = ref.replace(/^#\//, '').split('/')
-      let resolved = root
-      for (const part of refPath) {
-        if (resolved && typeof resolved === 'object') {
-          resolved = resolved[part]
-        } else {
-          resolved = undefined
-          break
-        }
-      }
-
-      if (resolved !== undefined) {
-        const newVisited = new Set(visited)
-        newVisited.add(ref)
-        merged = deepMerge(
-          merged,
-          resolveReferences(resolved, root, `${context}.$refs[${i}](${ref})`, newVisited, depth + 1)
-        )
-      } else {
-        console.error(`ERROR: Cannot resolve $refs entry: "${ref}"`)
-        console.error(`  Context: ${context || 'root'}.$refs[${i}]`)
-      }
-    }
-
-    // Then overlay explicit properties (they take precedence over $refs)
-    return deepMerge(merged, rest)
-  }
+  // A command-level `$refs` array is not supported: it never applied any
+  // flag text (definitions merged at the top level of the command entry,
+  // where nothing reads them). It passes through as inert data, and
+  // validate-overrides reports it as an error so it gets deleted.
 
   // Recursively resolve nested objects
   const result = {}
   for (const [key, value] of Object.entries(obj)) {
     result[key] = resolveReferences(value, root, `${context}.${key}`, visited, depth + 1)
   }
-  return result
-}
-
-/**
- * Deep merge two objects with array deduplication
- * @param {Object} target - Target object
- * @param {Object} source - Source object
- * @returns {Object} Merged object
- */
-function deepMerge(target, source) {
-  if (!source || typeof source !== 'object') return target
-  if (!target || typeof target !== 'object') return source
-
-  const result = { ...target }
-
-  for (const [key, value] of Object.entries(source)) {
-    if (Array.isArray(value) && Array.isArray(result[key])) {
-      const targetArray = result[key]
-
-      // Check if this is a string-only array (prerequisites, seeAlso, etc.)
-      const isStringArray = targetArray.every(item => typeof item === 'string') &&
-                           value.every(item => typeof item === 'string')
-
-      if (isStringArray) {
-        // Deduplicate string arrays
-        const combined = [...targetArray, ...value]
-        result[key] = [...new Set(combined)]
-      } else {
-        // Merge arrays by name if items have name property
-        const merged = [...targetArray]
-
-        for (const sourceItem of value) {
-          if (sourceItem && typeof sourceItem === 'object' && sourceItem.name) {
-            const targetIdx = merged.findIndex(t => t && t.name === sourceItem.name)
-            if (targetIdx >= 0) {
-              merged[targetIdx] = deepMerge(merged[targetIdx], sourceItem)
-            } else {
-              merged.push(sourceItem)
-            }
-          } else if (sourceItem && typeof sourceItem === 'object') {
-            // Object without name - check for duplicates by deep equality
-            const isDuplicate = merged.some(t =>
-              JSON.stringify(t) === JSON.stringify(sourceItem)
-            )
-            if (!isDuplicate) {
-              merged.push(sourceItem)
-            }
-          } else {
-            // Primitive - add if not already present
-            if (!merged.includes(sourceItem)) {
-              merged.push(sourceItem)
-            }
-          }
-        }
-        result[key] = merged
-      }
-    } else if (typeof value === 'object' && typeof result[key] === 'object' && !Array.isArray(value)) {
-      result[key] = deepMerge(result[key], value)
-    } else {
-      result[key] = value
-    }
-  }
-
   return result
 }
 
@@ -581,6 +472,26 @@ function processContentArray(contentArray, context = '') {
   return rendered
 }
 
+function normalizeSectionId(name) {
+  return String(name).toLowerCase().replace(/[\s_-]+/g, '-')
+}
+
+/**
+ * Find the source section a content item id refers to. Source section names
+ * are ALL CAPS help headings ("SCHEMA CONTEXTS", "BARE-METAL"); override ids
+ * are usually lowercase and hyphenated ("schema-contexts"). Case, spaces,
+ * hyphens, and underscores are ignored.
+ * @param {Object} sections - Map of section name to content
+ * @param {string} id - Content item id
+ * @returns {string|null} Matching section name, or null
+ */
+function findSourceSectionKey(sections, id) {
+  if (!id || !sections) return null
+  if (Object.prototype.hasOwnProperty.call(sections, id)) return id
+  const wanted = normalizeSectionId(id)
+  return Object.keys(sections).find(name => normalizeSectionId(name) === wanted) || null
+}
+
 /**
  * Merge overrides into command data
  * @param {Object} command - Command object
@@ -604,11 +515,13 @@ function mergeCommandOverrides(command, overrides, commandPath) {
     // Parse sections from override description (in case override includes sections)
     const overrideParsed = parseDescriptionSections(commandOverride.description)
 
-    // If override only has main description (no sections), preserve original sections
-    // UNLESS the override has content items (which replace the sections)
+    // If the override has only a main description (no sections), keep the
+    // original sections. Dropping a source section is opt-in: a content item
+    // whose id names the section replaces it (content) or removes it
+    // (exclude: true). Any other source section still renders, so sections
+    // rpk adds later reach the page instead of disappearing silently.
     const hasOverrideSections = Object.keys(overrideParsed.sections).length > 0
-    const hasContentItems = commandOverride.content && commandOverride.content.length > 0
-    if (!hasOverrideSections && !hasContentItems && Object.keys(originalParsed.sections).length > 0) {
+    if (!hasOverrideSections && Object.keys(originalParsed.sections).length > 0) {
       // Rebuild description with override main text + original sections
       let rebuiltDescription = overrideParsed.mainDescription
       for (const [sectionName, sectionContent] of Object.entries(originalParsed.sections)) {
@@ -3111,21 +3024,16 @@ async function generateRpkDocs(options = {}) {
     if (mergedCommand.content && Array.isArray(mergedCommand.content)) {
       for (const item of mergedCommand.content) {
         if (item.type === 'section' && item.id) {
-          // Try both lowercase and uppercase versions of the ID
-          // (section IDs in the description are ALL CAPS, but override IDs might be lowercase)
-          const uppercaseId = item.id.toUpperCase()
-          const lowercaseId = item.id.toLowerCase()
-          const titleCaseId = item.id.charAt(0).toUpperCase() + item.id.slice(1).toLowerCase()
-
-          // Find which key matches a source section
-          const matchingKey = sections[uppercaseId] ? uppercaseId :
-                              sections[lowercaseId] ? lowercaseId :
-                              sections[titleCaseId] ? titleCaseId :
-                              sections[item.id] ? item.id : null
+          const matchingKey = findSourceSectionKey(sections, item.id)
 
           if (matchingKey) {
             if (item.exclude === true) {
               // Exclude: remove the section entirely
+              delete sections[matchingKey]
+            } else if (VALID_CONTENT_POSITIONS.has(item.position)) {
+              // A positioned item renders at its own position (see
+              // processContentArray), so it takes the place of the source
+              // section. Keeping both would print the section twice.
               delete sections[matchingKey]
             } else if (item.content !== undefined) {
               // Replace: use override content instead of source content
@@ -3625,13 +3533,13 @@ module.exports = {
   mergeCommandOverrides,
   applyOverridesToTree,
   resolveReferences,
-  deepMerge,
   formatDescription,
   convertNumberedListsToAsciiDoc,
   convertIndentedTablesToAsciiDoc,
   convertIndentedCodeBlocksToAsciiDoc,
   decodeHtmlEntities,
   parseDescriptionSections,
+  findSourceSectionKey,
   ensurePeriod,
   flagDefaultToShow,
   dashify,
