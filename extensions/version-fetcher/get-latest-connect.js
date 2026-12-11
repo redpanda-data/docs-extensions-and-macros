@@ -16,9 +16,12 @@ const RELEASE_PAGE_SIZE = 100
 // wants the highest version: the docs asset, the latest-connect-version
 // attribute, update-connect-version, and check-sources.
 //
-// No retry here: the callers' clients already retry transient failures
-// through @octokit/plugin-retry, and connect-github.js deliberately does not
-// retry rate limits, so a rate-limited build falls back to git tags at once.
+// No retry here. The build-time callers (modify-connect-tag-playbook.js through
+// connect-github.js, and set-latest-version.js) retry transient failures
+// through @octokit/plugin-retry. connect-github.js deliberately does not retry
+// rate limits, so a rate-limited build falls back to git tags at once. The CLI
+// callers (update-connect-version and check-sources) do not retry: on failure
+// this returns null, and they handle that.
 module.exports = async (github, owner, repo, logger = null) => {
   const semver = require('semver')
 
