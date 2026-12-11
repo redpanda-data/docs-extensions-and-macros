@@ -1632,7 +1632,7 @@ automation
   .option('--print-summary', 'Print PR summary (for GitHub Actions)')
   .option('--summary-file <path>', 'Write PR summary to file (for GitHub Actions)')
   .option('--show-info', 'Include info-level validation messages')
-  .option('--check-output [report-file]', 'Check every generated command and flag description: the text matches its source and each code span covers a whole token. Exits 1 on any violation, and writes one line per violation to report-file when given')
+  .option('--check-output [report-file]', 'Check every generated description, section, examples block, summary, and flag row against its source (same words, punctuation, code lines, whole-token code spans, block languages), then render every generated page and check it for Asciidoctor warnings, flattened lists, printed backticks, and markup in the description attribute. Exits 1 on any violation, and writes one line per violation to report-file when given')
   .option('--docs-root <dir>', 'Docs checkout whose pages docs.redpanda.com URLs are converted into xrefs against (default: the current repo when it holds antora.yml)')
   .option('--lender <path...>', 'Other component checkouts read into the same catalog, so URLs that point at their pages become component-qualified xrefs (for example ../rp-connect-docs)')
   .option('--target-branch <branch>', 'Docs branch the output is for. On beta, v/*, and v-WIP/* the rpk ai docs, which main owns, are left untouched. Defaults to GITHUB_BASE_REF, then the checked-out branch.')

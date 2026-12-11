@@ -1,6 +1,28 @@
 'use strict'
 
-const { checkDescription, checkTree, reportLines } = require('../../../tools/rpk-docs/check-output')
+const path = require('path')
+const {
+  checkDescription,
+  checkBlockLanguages,
+  checkCellShape,
+  checkTree,
+  checkPage,
+  findHelpTextTypos,
+  reportLines
+} = require('../../../tools/rpk-docs/check-output')
+const g = require('../../../tools/rpk-docs/generate-rpk-docs')
+
+// Real help text from the corpus fixture (the newest rpk snapshot on docs
+// main), so each regression case below is a shape rpk really prints.
+const snapshot = require(path.join(__dirname, '../../docs-data/rpk-snapshot.json'))
+const corpusCommands = g.flattenCommands(snapshot.raw_tree)
+const help = (commandPath) => corpusCommands.find(c => c.path === commandPath).command
+const section = (commandPath, name) => g.parseDescriptionSections(help(commandPath).description).sections[name]
+const quiet = (fn) => {
+  const warn = console.warn
+  console.warn = () => {}
+  try { return fn() } finally { console.warn = warn }
+}
 
 const invariants = (violations) => violations.map(v => v.invariant)
 
@@ -120,7 +142,8 @@ describe('checkTree', () => {
 
   test('checks every command and flag description, including global flags', () => {
     const result = checkTree(tree, null)
-    expect(result.checked).toBe(4)
+    // description, summary, two flags, one global flag
+    expect(result.checked).toBe(5)
     expect(result.violations.map(v => `${v.command} ${v.flag}`)).toEqual(['rpk demo --dirs'])
   })
 
@@ -146,5 +169,212 @@ describe('checkTree', () => {
     expect(lines).toHaveLength(2)
     expect(lines[0]).toMatch(/^rpk demo --dirs \| text-preserved \| /)
     expect(lines[1]).toMatch(/^rpk demo --brokers \| unused-exception \| /)
+  })
+})
+
+describe('checkDescription: normalizations do not hide the bugs they cover', () => {
+  // Each case is real help text with the generator's real output or a
+  // broken variant of it. Before these checks, every one returned [].
+
+  test('a " \\" continuation added to a flag table row (rpk transform logs FILTERING)', () => {
+    const source = section('rpk transform logs', 'FILTERING')
+    const output = 'For example,\n\n[,bash]\n----\n--since=-1h   reads logs within the last hour \\\n--until=-30m  reads logs prior to 30 minutes ago\n----'
+    const found = checkDescription(source.slice(source.indexOf('For example,'), source.indexOf('The following')).trim(), output)
+    expect(found.map(v => v.reason)).toContain('continuation added after a line that does not continue: "--since=-1h   reads logs within the last hour \\"')
+    expect(invariants(found)).toContain('block-language')
+  })
+
+  test('a flag list joined into one command (rpk ai secret update)', () => {
+    const source = g.parseDescriptionSections(help('rpk ai secret update').description).mainDescription
+    const found = quiet(() => checkDescription(source, g.ensurePeriod(g.formatDescription(source))))
+    expect(found.filter(v => v.invariant === 'code-preserved').map(v => v.reason)).toEqual([
+      expect.stringMatching(/^continuation added after a line that does not continue: "--value \/ --value-file {3}replace the value/),
+      expect.stringMatching(/^continuation added after a line that does not continue: "--tag KEY=VALUE/)
+    ])
+  })
+
+  test('a table row whose value is "$" loses it to the prompt strip (rpk topic consume TEXT)', () => {
+    const source = section('rpk topic consume', 'TEXT')
+    const found = quiet(() => checkDescription(source, g.formatDescription(source)))
+    expect(found.map(v => v.reason)).toContain('code block line not in the source: "match the end of the line (append error string if anything remains)"')
+  })
+
+  test('a real "$ " prompt is still dropped without a violation', () => {
+    expect(checkDescription('Run:\n\n  $ rpk cluster info', 'Run:\n\n[,bash]\n----\nrpk cluster info\n----')).toEqual([])
+  })
+
+  test('"10)" at a line start is not a list marker when the output has no list item (rpk registry compatibility-level set)', () => {
+    const source = g.parseDescriptionSections(help('rpk registry compatibility-level set').description).mainDescription
+    // The override rule that turned "1)" into ". " also matched the wrapped
+    // "10)" of "version\n    10)" and deleted it.
+    const textTransformations = { replacements: [{ pattern: '^(\\s*)([0-9]+)\\)\\s+', replacement: '$1. ', flags: 'gm' }] }
+    const found = quiet(() => checkDescription(source, g.formatDescription(source, textTransformations), { textTransformations }))
+    expect(found.map(v => v.reason)).toContainEqual(expect.stringMatching(/^text differs at word \d+: expected "schema \(for example, version/))
+  })
+
+  test('a period inserted inside a paragraph', () => {
+    expect(checkDescription('Use the flag, and\nthen go', 'Use the flag, and.\nthen go.')).toEqual([
+      { invariant: 'punctuation', reason: 'period added inside a paragraph after "and": "use the flag, and. then go."' }
+    ])
+  })
+
+  test('the period ensurePeriod adds at the end of a paragraph is fine', () => {
+    expect(checkDescription('First line\n\nSecond line', 'First line.\n\nSecond line.')).toEqual([])
+  })
+
+  describe('a command in a paragraph, broken five ways', () => {
+    const source = 'Start the broker. Then check it:\n\n    rpk cluster health\n\nIf it is unhealthy, run rpk cluster info.'
+    const block = (lang, body) => `[,${lang}]\n----\n${body}\n----`
+    const good = `Start the broker. Then check it:\n\n${block('bash', 'rpk cluster health')}\n\nIf it is unhealthy, run \`rpk cluster info\`.`
+
+    test('the right output passes', () => {
+      expect(checkDescription(source, good)).toEqual([])
+    })
+
+    test.each([
+      ['prose pulled into the code block', `Start the broker. Then check it:\n\n${block('bash', 'rpk cluster health\nIf it is unhealthy, run rpk cluster info.')}`, 'code-preserved'],
+      ['the command flattened into the paragraph', 'Start the broker. Then check it: `rpk cluster health`\n\nIf it is unhealthy, run `rpk cluster info`.', 'text-preserved'],
+      ['the command tagged yaml', good.replace('[,bash]', '[,yaml]'), 'block-language'],
+      ['the period between two sentences deleted', good.replace('broker. Then', 'broker Then'), 'punctuation'],
+      ['bold added', good.replace('the broker', 'the *broker*'), 'text-preserved']
+    ])('%s', (_, output, invariant) => {
+      expect(invariants(checkDescription(source, output))).toContain(invariant)
+    })
+  })
+})
+
+describe('checkDescription: sections and examples', () => {
+  test('an ALL-CAPS section whose comment column was dropped (rpk topic analyze TOPICS)', () => {
+    const source = section('rpk topic analyze', 'TOPICS')
+    const found = quiet(() => checkDescription(source, g.formatDescription(source)))
+    expect(found.map(v => v.reason)).toContainEqual(expect.stringMatching(/^text differs at word 20: expected "example, analyze foo bar # analyze topics foo"/))
+  })
+
+  test('a YAML file in the examples is tagged bash (rpk ai sandbox apply)', () => {
+    const source = help('rpk ai sandbox apply').examples
+    const output = g.formatExamples(source)
+    expect(checkDescription(source, output, { examples: true })).toEqual([
+      { invariant: 'block-language', reason: '[,bash] block does not start with a command: "name: sandboxes/dev"' }
+    ])
+  })
+
+  test('caption comments become prose and commands stay code', () => {
+    const source = '  # List topics\n  rpk topic list\n\n  # Describe one\n  rpk topic describe foo'
+    expect(checkDescription(source, g.formatExamples(source), { examples: true })).toEqual([])
+  })
+})
+
+describe('checkBlockLanguages', () => {
+  test.each([
+    ['yaml that parses', '[,yaml]\n----\nname: x\ntags:\n  a: b\n----', []],
+    ['yaml that does not parse', '[,yaml]\n----\nname: x\n  bad: [\n----', ['block-language']],
+    ['a sentence tagged yaml', '[,yaml]\n----\nrun the command first\n----', ['block-language']],
+    ['json that parses', '[,json]\n----\n{"a": 1}\n----', []],
+    ['json that does not parse', "[,json]\n----\n{'a': 1}\n----", ['block-language']],
+    ['a command', '[,bash]\n----\n# comment first\nrpk topic list\n----', []],
+    ['a pipeline', "[,bash]\n----\nprintf %s \"$KEY\" | rpk ai secret create KEY --value-file=-\n----", []],
+    ['a flag-only line', '[,bash]\n----\n--partition foo/1,2,3\n----', []],
+    ['sample output tagged bash (rpk cluster config status)', '[,bash,role=no-copy]\n----\nOPERATION-ID          STATUS   STARTED\n----', ['block-language']],
+    ['a format specifier', '[,bash]\n----\n%a{compression}\n----', ['block-language']]
+  ])('%s', (_, adoc, expected) => {
+    expect(invariants(checkBlockLanguages(adoc))).toEqual(expected)
+  })
+})
+
+describe('checkCellShape', () => {
+  test('a summary that ends in a colon (rpk cluster license info)', () => {
+    const { mainDescription } = g.parseDescriptionSections(help('rpk cluster license info').description)
+    const summary = quiet(() => g.ensurePeriod(g.capToTwoSentences(g.formatDescription(mainDescription, null, { skipTableConversion: true, skipListConversion: true }))))
+    expect(checkCellShape(summary, { summary: true })).toEqual([{ invariant: 'cell-shape', reason: 'ends in a colon: "...Retrieve license information:"' }])
+  })
+
+  test('a summary that holds a list', () => {
+    expect(invariants(checkCellShape('Sets the OS parameters. Available tuners: * all.', { summary: true }))).toEqual(['cell-shape'])
+  })
+
+  test('a dash before a flag value is not a list marker', () => {
+    expect(checkCellShape('Write raw bytes to stdout or a local file. Pass --output - for stdout.', { summary: true })).toEqual([])
+  })
+})
+
+describe('checkTree: flag rows in the page template', () => {
+  test('a flag type with a pipe splits its row (rpk ai trigger create --teams-bridge)', () => {
+    const flag = help('rpk ai trigger create').flags.find(f => f.name === 'teams-bridge')
+    const tree = { name: 'rpk', commands: [{ name: 'demo', description: 'Demo.', flags: [flag] }] }
+    const rows = checkTree(tree, null).violations.filter(v => v.scope === 'flag row')
+    expect(rows.map(v => v.reason)).toEqual([
+      'flag row: Asciidoctor ERROR: dropping cells from incomplete row detected end of table',
+      'flag type cell is "legacy", not "legacy|channel"'
+    ])
+  })
+})
+
+describe('checkTree: textTransformations rules with no effect', () => {
+  const tree = { name: 'rpk', commands: [{ name: 'demo', description: 'Run rpai auth login now.' }] }
+
+  test('a rule that never matches and a rule that rewrites text to itself are both reported', () => {
+    const overrides = {
+      textTransformations: {
+        replacements: [
+          { pattern: '\\brpai\\b', replacement: 'rpk ai', applyToCode: true },
+          { pattern: 'no such text', replacement: 'x' },
+          { pattern: '\\brpk ai auth login\\b', replacement: 'rpk ai auth login' }
+        ]
+      }
+    }
+    const result = checkTree(tree, overrides)
+    expect(result.unusedRules.map(r => [r.index, r.reason])).toEqual([
+      [1, 'changes no text in this snapshot'],
+      [2, 'changes no text in this snapshot']
+    ])
+  })
+
+  test('a rule whose change every output would get anyway is reported', () => {
+    // formatDescription spans single-quoted long flags on its own, so a rule
+    // that does the same changes the text but no output.
+    const flagTree = { name: 'rpk', commands: [{ name: 'demo', description: "Use '--brokers' to connect." }] }
+    const overrides = { textTransformations: { replacements: [{ pattern: "'(--[a-z][a-z0-9-]*)'", replacement: '`$1`' }] } }
+    const result = checkTree(flagTree, overrides)
+    expect(result.unusedRules.map(r => r.reason)).toEqual(['changes text, but every output is the same without it'])
+  })
+})
+
+describe('checkPage', () => {
+  test.each([
+    ['a table row with too many cells', '= P\n\n[cols="1m,1a,2a"]\n|===\n|Value |Type |Description\n\n|--teams-bridge |legacy|channel |Bridge.\n|===\n', 'render-log'],
+    ['a list rendered as a paragraph', '= P\n\nThis command performs an operation that:\n1. Rejects all writes to the topic\n2. Flushes data\n', 'paragraph-list'],
+    ['a backtick that prints', "= P\n\nFor disk, it`s `seastar::dma_read'.\n", 'stray-backtick'],
+    ['bold in the description attribute', '= P\n:description: pass:q[the `+--teams-*+` flags and the `+--slack-*+` flags]\n\nBody.\n', 'description-attribute']
+  ])('%s', (_, adoc, invariant) => {
+    expect(invariants(checkPage(adoc))).toContain(invariant)
+  })
+
+  test('a clean page passes, and a missing include is not a problem', () => {
+    expect(checkPage('= P\n:description: Lists topics.\n\ninclude::reference:partial$missing.adoc[]\n\n* one\n* two\n\n[,bash]\n----\nrpk topic list\n----\n')).toEqual([])
+  })
+})
+
+describe('findHelpTextTypos', () => {
+  test('finds the doubled words and the en dash before a flag in the real help text', () => {
+    const found = findHelpTextTypos(snapshot.raw_tree).map(t => `${t.command}${t.flag ? ` ${t.flag}` : ''}: ${t.kind}`)
+    expect(found).toEqual(expect.arrayContaining([
+      'rpk cluster logdirs describe: doubled word',
+      'rpk debug bundle: doubled word',
+      'rpk security acl create --deny-host: doubled word',
+      'rpk profile create: doubled word',
+      'rpk group describe: dash before a flag name'
+    ]))
+  })
+
+  test('section headers, hyphenated names, and table rows are not doubled words', () => {
+    const tree = {
+      name: 'rpk',
+      commands: [{
+        name: 'demo',
+        description: 'Intro.\n\nTOPICS\nTopics can be listed.\n\n    byte   byte  one byte\n',
+        flags: [{ name: 'code-mode', description: 'Target the <server>-code Code MCP' }]
+      }]
+    }
+    expect(findHelpTextTypos(tree)).toEqual([])
   })
 })

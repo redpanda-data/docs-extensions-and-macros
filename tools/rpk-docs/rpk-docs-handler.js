@@ -12,7 +12,7 @@ const { downloadRpkBinary, RPK_RELEASE_TAG_RE, RPK_CDN_BASE } = require('../../c
 const { generateRpkDiff, printDiffReport, generateWhatsNewSection, flattenToMap } = require('./report-delta')
 const { loadAndValidateOverrides, ValidationResult } = require('./validate-overrides')
 const { validateDirectory, formatResults } = require('./validate-output')
-const { runOutputCheck } = require('./check-output')
+const { runOutputCheck, findHelpTextTypos } = require('./check-output')
 const { gitAuthEnv, redactCredentials } = require('../../cli-utils/git-credential-env')
 
 /**
@@ -2638,7 +2638,7 @@ async function handleRpkDocsGeneration(options = {}) {
       })
 
       const outputCheck = checkOutput
-        ? runOutputCheck(tree, overridesData, typeof checkOutput === 'string' ? checkOutput : null)
+        ? runOutputCheck(tree, overridesData, typeof checkOutput === 'string' ? checkOutput : null, { pageDirs: outputCheckPageDirs(finalOutputDir, finalCloudSecretDir) })
         : null
 
       // Generate diff if requested (rpk-version diff; not used in --plugin
@@ -2686,6 +2686,7 @@ async function handleRpkDocsGeneration(options = {}) {
         validationResult,
         overrideValidation,
         descriptionCoverage: computeDescriptionCoverage(tree, overridesData),
+        helpTextTypos: findHelpTextTypos(tree).filter(t => !plugin || t.command === `rpk ${plugin}` || t.command.startsWith(`rpk ${plugin} `)),
         outputDir: finalOutputDir
       })
 
@@ -3027,7 +3028,7 @@ async function handleRpkDocsGeneration(options = {}) {
     })
 
     const outputCheck = checkOutput
-      ? runOutputCheck(tree, overridesData, typeof checkOutput === 'string' ? checkOutput : null)
+      ? runOutputCheck(tree, overridesData, typeof checkOutput === 'string' ? checkOutput : null, { pageDirs: outputCheckPageDirs(finalOutputDir, finalCloudSecretDir) })
       : null
 
     // Generate PR summary
@@ -3040,6 +3041,7 @@ async function handleRpkDocsGeneration(options = {}) {
       diffData,
       validationResult,
       descriptionCoverage: computeDescriptionCoverage(tree, overridesData),
+      helpTextTypos: findHelpTextTypos(tree),
       outputDir: finalOutputDir
     })
 
@@ -3080,6 +3082,21 @@ async function handleRpkDocsGeneration(options = {}) {
  * @returns {string} Markdown formatted summary
  */
 /**
+ * The directories of generated rpk pages the output check renders: the
+ * reference pages, and the rpk-* subdirectories of the cloud partials
+ * directory (the rest of that directory is other generators' content).
+ */
+function outputCheckPageDirs(outputDir, cloudSecretDir) {
+  const dirs = [outputDir]
+  if (cloudSecretDir && cloudSecretDir !== outputDir && fs.existsSync(cloudSecretDir)) {
+    for (const entry of fs.readdirSync(cloudSecretDir, { withFileTypes: true })) {
+      if (entry.isDirectory() && entry.name.startsWith('rpk-')) dirs.push(path.join(cloudSecretDir, entry.name))
+    }
+  }
+  return dirs
+}
+
+/**
  * Find description overrides that replace substantially longer source help.
  * Curation is legitimate, but silent replacement is how stale or wrong
  * content survives regeneration, so every regen PR lists what is hidden.
@@ -3118,6 +3135,7 @@ function generatePRSummary(options) {
     validationResult,
     overrideValidation,
     descriptionCoverage,
+    helpTextTypos,
     outputDir
   } = options
 
@@ -3276,6 +3294,25 @@ function generatePRSummary(options) {
     }
     if (descriptionCoverage.length > 15) {
       lines.push(`| ... and ${descriptionCoverage.length - 15} more | | |`)
+    }
+    lines.push('')
+  }
+
+  // Likely typos in the rpk help text. They are fixed in the rpk source,
+  // not in the overrides, so the summary routes them upstream.
+  if (helpTextTypos && helpTextTypos.length > 0) {
+    lines.push('### Possible typos in the rpk help text')
+    lines.push('')
+    lines.push('Fix these in the help text in redpanda-data/streaming-enterprise (or the plugin\'s source), not in rpk-overrides.json:')
+    lines.push('')
+    lines.push('| Command | Issue | Text |')
+    lines.push('|---------|-------|------|')
+    for (const typo of helpTextTypos.slice(0, 20)) {
+      const where = typo.flag ? `${typo.command} ${typo.flag}` : typo.command
+      lines.push(`| \`${where}\` | ${typo.kind} | ${typo.text.replace(/\|/g, '\\|')} |`)
+    }
+    if (helpTextTypos.length > 20) {
+      lines.push(`| ... and ${helpTextTypos.length - 20} more | | |`)
     }
     lines.push('')
   }

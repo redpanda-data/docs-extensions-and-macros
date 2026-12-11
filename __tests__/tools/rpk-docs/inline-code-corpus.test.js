@@ -70,7 +70,10 @@ describe('inline-code pass on the real rpk corpus, rendered', () => {
       if (visible(ha) !== visible(hb)) issues.push('visible text changed')
       if ((visible(ha).match(/`/g) || []).length > (visible(hb).match(/`/g) || []).length) issues.push('a backtick prints')
       if (/<code>\s*<\/code>/.test(ha)) issues.push('empty code span')
-      if (/<code>[^<]*<code>/.test(ha)) issues.push('nested code span')
+      // Compared with the output before the pass, like the half-token test:
+      // the pass is only answerable for spans it adds.
+      const nested = (html) => (html.match(/<code>[^<]*<code>/g) || []).length
+      if (nested(ha) > nested(hb)) issues.push('nested code span')
       if (HALF_TOKEN.test(ha) && !HALF_TOKEN.test(hb)) issues.push('code span covers half a token')
       if (issues.length) problems.push(`${where}: ${issues.join(', ')}`)
     }
