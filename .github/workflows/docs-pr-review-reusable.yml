@@ -217,13 +217,33 @@ on:
 
 env:
   REVIEW_STATUS_CONTEXT: docs-review
-  # The model for best_fit_review and ticket_delta. Every other model job
-  # uses claude-skill's default (Opus 5). Replayed on the same 11 PRs
-  # (8 best-fit, 3 ticket-delta), Sonnet 5 cost 57% less than Opus 5 and
-  # found at least as many blockers that held up, and none that did not.
-  # The id works through claude-code-provider-adp: docs'
-  # upstream-doc-strings.yml calls it through the same provider.
-  LIGHT_REVIEW_MODEL: us.anthropic.claude-sonnet-5
+  # The model for every model job (Joyce, 2026-12-07: the review's budget is
+  # about $500 a month). Sonnet costs 40% of Opus per token. Replayed on 11
+  # PRs (8 best-fit, 3 ticket-delta), Sonnet 5 cost 57% less than Opus 5 and
+  # found at least as many blockers that held up, and none that did not
+  # (#571 in docs-extensions-and-macros). Every model job passes it as
+  # gateway_model, which claude-skill also sets as the Sonnet and Opus
+  # aliases, so the content-reviewer subagent runs on it too. Haiku stays on
+  # the CLI's helper calls (ANTHROPIC_DEFAULT_HAIKU_MODEL in the action).
+  # The policy is the newest Sonnet. Sonnet 5.5 is
+  # us.anthropic.claude-sonnet-5-5, and the ADP gateway allows it through
+  # claude-code-provider-adp (checked 2026-12-09). The switch waits for one
+  # live review run on it, in its own PR, so a change in review quality isn't
+  # mixed up with the turn-limit change. An id the gateway does not allow
+  # returns 403 (model_not_allowed) and the review never appears, so confirm
+  # before changing it. The id
+  # below works through claude-code-provider-adp: docs'
+  # upstream-doc-strings.yml and the Nov 25 run on docs-team-standards#3057
+  # called it through the same provider.
+  REVIEW_MODEL: us.anthropic.claude-sonnet-5
+  # The Claude Code CLI every model job installs. 2.1.303 since 2026-12-08,
+  # for the ADP trace export (claude-skill's adp_traces): ADP drops the
+  # spans of 2.1.263 and earlier, which send no conversation id (docs#2240).
+  # Pinned here, not read from the CLAUDE_CLI_VERSION org variable (still
+  # 2.1.258), so the review's version changes in a reviewed PR. The
+  # allowlist behavior claude-skill describes was verified on 2.1.258:
+  # re-run that verification before merging a bump.
+  REVIEW_CLI_VERSION: '2.1.303'
   # The goal every review prompt opens with. One copy, so the reviews can't
   # drift apart on it.
   REVIEW_GOAL: >-
@@ -237,6 +257,17 @@ env:
     merge-blocker. Keep suggestions few, and only ones that make this PR
     better. When the PR does what it sets out to do and nothing blocks it,
     the verdict is pass.
+    TOOLS: you can use Read, Grep, Glob, Skill, Agent, writes under your
+    output directory, and the read-only gh commands (gh pr view, gh pr diff,
+    gh pr list, gh pr checks, gh issue view, gh api), plus git status, pwd
+    and ls. Simple read-only commands on files in the workspace (cat, head,
+    wc, grep, sed -n, plain git diff, git log and git show) also run, but the
+    Read and Grep tools do the same job. Refused here: python, npx, scripts
+    such as style-lint.sh, sed -i, find -exec, redirects, tee, chained
+    commands, and git flags that write a file (git diff --output=). Do not
+    try them, and do not try another way after a refusal: each try costs a
+    turn. Where a skill says to run style-lint.sh, treat it as not run
+    (exit 2): say so once in the findings and check those rules by reading.
 
   # The needs_human instruction, the incremental re-review instruction and
   # the large-PR sentence, shared by the review prompts like REVIEW_GOAL so
@@ -1028,6 +1059,7 @@ jobs:
       - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@a2413654b2b4d1cd4ef4768d1f4a3e17f49216d2 # pinned: #486's merge SHA
         id: claude
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1037,7 +1069,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1046,8 +1078,8 @@ jobs:
             ${{ env.REVIEW_GOAL }}
             HEADLESS MODE — you are running in CI with no human present.
             The PR's head is ALREADY checked out in the working directory:
-            do not run `gh pr checkout` or any git command other than
-            `git status` (they are refused here). Read files in place, use
+            do not run `gh pr checkout` or any git command that changes the
+            checkout or writes a file (they are refused here). Read files in place, use
             the Grep tool wherever pr-review says `git grep`, and use
             `gh pr diff` for the diff. On a PR with more than 300 changed
             files `gh pr diff` fails (HTTP 406): list the files with
@@ -1282,6 +1314,7 @@ jobs:
         if: github.repository != 'redpanda-data/docs-team-standards' && (needs.classify.outputs.overrides_json == 'true' || needs.classify.outputs.recheck_json == 'true')
         uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@a2413654b2b4d1cd4ef4768d1f4a3e17f49216d2 # pinned: #486's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1291,7 +1324,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1386,6 +1419,7 @@ jobs:
           path: ${{ runner.temp }}/review-scope
       - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@a2413654b2b4d1cd4ef4768d1f4a3e17f49216d2 # pinned: #486's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1395,7 +1429,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1470,6 +1504,7 @@ jobs:
           path: ${{ runner.temp }}/review-scope
       - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@a2413654b2b4d1cd4ef4768d1f4a3e17f49216d2 # pinned: #486's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1479,11 +1514,10 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
-          gateway_model: ${{ env.LIGHT_REVIEW_MODEL }}
           prompt: >
             ${{ env.REVIEW_GOAL }}
             Review pull request ${{ inputs.pr_number }} in
@@ -1707,6 +1741,7 @@ jobs:
         if: (needs.classify.outputs.has_images == 'true' || needs.classify.outputs.recheck_shots == 'true') && needs.screenshot_lint.result == 'success'
         uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@a2413654b2b4d1cd4ef4768d1f4a3e17f49216d2 # pinned: #486's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
           repo: ${{ github.repository }}
@@ -1718,7 +1753,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           # Its own directory, not review-output: review-output/verdict.json
           # is the job's FINAL merged verdict, and the aggregate treats a
           # present verdict.json as "this branch ran". Writing the vision
@@ -1854,6 +1889,7 @@ jobs:
       # (verified on CLI 2.1.258, reading a file outside the cwd).
       - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@a2413654b2b4d1cd4ef4768d1f4a3e17f49216d2 # pinned: #486's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1863,11 +1899,10 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
-          gateway_model: ${{ env.LIGHT_REVIEW_MODEL }}
           prompt: >
             ${{ env.REVIEW_GOAL }}
             Run ONLY stages 1–2 of /docs-team-standards:doc-ticket for
