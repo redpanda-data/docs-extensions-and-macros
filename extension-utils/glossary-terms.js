@@ -158,7 +158,18 @@ function indexTerms (terms) {
       if (!byLabel.has(key)) byLabel.set(key, t)
     }
   }
+  // The macro also resolves a target written as the term's ID (seed-server for
+  // "seed server"). Names and alt labels are indexed first, so they win.
+  for (const t of terms) {
+    const key = termIdKey(t.term)
+    if (!byLabel.has(key)) byLabel.set(key, t)
+  }
   return byLabel
+}
+
+/** The ID form of a label, as macros/glossary.js termId builds it. */
+function termIdKey (value) {
+  return labelKey(value).replace(/[[\]()]/g, '').replace(ANCHOR_RX, '-')
 }
 
 /**
@@ -236,6 +247,7 @@ module.exports = {
   parseTermFile,
   validateTerms,
   indexTerms,
+  termIdKey,
   useInstead,
   toTermsJson,
   loadTermsFromDir,
