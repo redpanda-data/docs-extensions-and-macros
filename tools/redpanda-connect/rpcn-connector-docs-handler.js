@@ -270,6 +270,21 @@ function buildCleanOssData (connectorIndex) {
 }
 
 /**
+ * True when newVersion has already shipped in these docs: Antora points at it
+ * and the oldVersion-to-newVersion diff is committed. That happens when a run
+ * is dispatched without a version after the release PR merged (for example by
+ * a patch release on an older Connect line), so "latest" resolves to the
+ * current release again. Regenerating then compares against the wrong
+ * baseline: pages that now exist hide the new components, and the previous
+ * diff that carried the binary analysis is gone.
+ */
+function isAlreadyDocumented ({ dataDir, oldVersion, newVersion, latestDocumentedVersion }) {
+  if (!oldVersion || !newVersion || oldVersion === newVersion) return false
+  if (latestDocumentedVersion !== newVersion) return false
+  return fs.existsSync(path.join(dataDir, `connect-diff-${oldVersion}_to_${newVersion}.json`))
+}
+
+/**
  * Update whats-new.adoc with new release information
  * @param {Object} params - Parameters
  * @param {string} params.dataDir - Data directory path
@@ -1573,6 +1588,16 @@ async function handleRpcnConnectorDocs (options) {
     console.log(`\n✓ Already at version ${newVersion}`)
     console.log('  Skipping diff generation, but will run binary analysis.\n')
   }
+  const alreadyDocumented = isAlreadyDocumented({
+    dataDir,
+    oldVersion,
+    newVersion,
+    latestDocumentedVersion: getAntoraValue('asciidoc.attributes.latest-connect-version'),
+  })
+  if (alreadyDocumented) {
+    console.log(`\n✓ ${newVersion} is already documented (connect-diff-${oldVersion}_to_${newVersion}.json is committed)`)
+    console.log('  Keeping that diff and the What\'s new section.\n')
+  }
 
   // Binary analysis
   let oldBinaryAnalysis = null
@@ -1769,6 +1794,8 @@ async function handleRpcnConnectorDocs (options) {
     console.warn('Warning: Skipping diff generation: oldVersion not available')
   } else if (versionsMatch) {
     console.log(`⏭️  Skipping diff generation: versions match (${oldVersion} === ${newVersion})`)
+  } else if (alreadyDocumented) {
+    console.log(`⏭️  Skipping diff generation: ${newVersion} is already documented`)
   } else {
     // FALLBACK: If binary analysis failed, strip CGO/cloud augmentation from old data
     // to prevent false "removed" reports when comparing augmented old vs non-augmented new
@@ -2403,6 +2430,8 @@ async function handleRpcnConnectorDocs (options) {
   if (options.updateWhatsNew) {
     if (!oldVersion) {
       console.warn('Warning: Skipping whats-new update: oldVersion not available')
+    } else if (alreadyDocumented) {
+      console.log(`⏭️  Skipping whats-new update: ${newVersion} is already documented`)
     } else {
       updateWhatsNew({ dataDir, oldVersion, newVersion, binaryAnalysis })
     }
@@ -2432,6 +2461,7 @@ async function handleRpcnConnectorDocs (options) {
 
 module.exports = {
   handleRpcnConnectorDocs,
+  isAlreadyDocumented,
   updateWhatsNew,
   capToTwoSentences,
   augmentConnectorData,
