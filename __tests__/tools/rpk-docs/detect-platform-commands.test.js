@@ -420,6 +420,58 @@ func executeK8SBundle() error { return nil }
       expect(result.has('rpk debug bundle')).toBe(false)
     })
 
+    test('a !linux stub that only says "not supported" makes the command Linux-only', () => {
+      // bundle_all.go as it is in streaming-enterprise v26.3.1: on darwin,
+      // rpk debug bundle has no flags and only prints an error
+      writeSourceTree(tempDir, {
+        ...modernFixture,
+        'pkg/cli/debug/bundle/bundle_all.go': `// Copyright 2022 Redpanda Data, Inc.
+
+//go:build !linux
+
+package bundle
+
+import (
+	"github.com/redpanda-data/redpanda/src/go/rpk/pkg/config"
+	"github.com/redpanda-data/redpanda/src/go/rpk/pkg/out"
+	"github.com/spf13/afero"
+	"github.com/spf13/cobra"
+)
+
+func NewCommand(_ afero.Fs, _ *config.Params) *cobra.Command {
+	return &cobra.Command{
+		Use:   "bundle",
+		Short: "Collect environment data and create a bundle file for the Redpanda Data support team to inspect",
+		Args:  cobra.NoArgs,
+		Run: func(_ *cobra.Command, _ []string) {
+			out.Die("rpk debug bundle is not supported on your operating system")
+		},
+	}
+}
+`
+      })
+      const result = detectLinuxOnlyFromSource(tempDir)
+      expect(result.has('rpk debug bundle')).toBe(true)
+      expect(result.has('rpk debug')).toBe(false)
+    })
+
+    test('a not-supported Die inside a real command is not a stub', () => {
+      // cluster config get dies for serverless clusters but runs elsewhere
+      const ctors = parseConstructors(`func newGetCommand(fs afero.Fs, p *config.Params) *cobra.Command {
+	cmd := &cobra.Command{
+		Use: "get [KEY]",
+		Run: func(cmd *cobra.Command, args []string) {
+			out.Die("rpk cluster config get is not supported for serverless clusters")
+			doGet()
+		},
+	}
+	cmd.Flags().BoolVar(&x, "x", false, "")
+	return cmd
+}
+`)
+      expect(ctors.newGetCommand.unsupportedStub).toBe(false)
+    })
+
     test('deprecated top-level aliases are not reported', () => {
       writeSourceTree(tempDir, modernFixture)
       const result = detectLinuxOnlyFromSource(tempDir)

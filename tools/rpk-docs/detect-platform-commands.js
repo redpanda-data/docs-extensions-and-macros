@@ -276,7 +276,16 @@ function parseConstructors(rawContent) {
                      /\bDeprecated:\s*"/.test(body) ||
                      /\bDeprecateCmd\s*\(/.test(body)
 
-    constructors[matches[i].name] = { useName, excluded }
+    // A platform stub registers the command but only fails when it runs:
+    // pkg/cli/debug/bundle/bundle_all.go (`//go:build !linux`) has a Run of
+    // just out.Die("rpk debug bundle is not supported on your operating
+    // system"), no flags and no subcommands.
+    const unsupportedStub = !/\bRunE:/.test(body) &&
+      !/\bAddCommand\s*\(/.test(body) &&
+      !/\.(?:Persistent)?Flags\(\)/.test(body) &&
+      /\bRun:\s*func\s*\([^)]*\)\s*\{\s*out\.(?:Die|Exit)\(\s*"[^"]*\bnot supported\b[^"]*"\s*\)\s*,?\s*\}/.test(body)
+
+    constructors[matches[i].name] = { useName, excluded, unsupportedStub }
   }
 
   return constructors
@@ -455,6 +464,23 @@ function scanRootForLinuxOnly(scanRoot, linuxOnlyCommands) {
         }
       }
       return names
+    }
+
+    // Pattern 3: platform stub - the darwin build's constructor only says
+    // the command is not supported, while a Linux-only file defines the real
+    // one under the same name. The command exists on both platforms, so the
+    // registration diff cannot see it.
+    for (const f of dirFiles) {
+      if (!f.buildsOnDarwin || f.buildsOnLinux) continue
+      for (const [funcName, ctor] of Object.entries(parseConstructors(f.content))) {
+        if (!ctor.unsupportedStub) continue
+        const realOnLinux = dirFiles.some(o => o.buildsOnLinux && !o.buildsOnDarwin &&
+          Object.prototype.hasOwnProperty.call(parseConstructors(o.content), funcName))
+        if (!realOnLinux) continue
+        const name = funcName === 'NewCommand' ? null : (ctor.useName || commandNameFromConstructor(funcName))
+        if (funcName === 'NewCommand' && prefix === 'rpk') continue
+        linuxOnlyCommands.add(name ? `${prefix} ${name}` : prefix)
+      }
     }
 
     const linuxRefs = refsFor('linux')
