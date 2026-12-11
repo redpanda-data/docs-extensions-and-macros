@@ -327,6 +327,249 @@ def apply_requirements(dataset, requirements, version):
     return stale
 
 
+# Override fields copied onto the metric as they are.
+OVERRIDE_FIELDS = ("description", "unit", "category", "use_cases", "usage", "availability",
+                   "requires", "related_properties", "related_topics")
+# Gap kinds that need a person. covered_by_override is listed and not counted.
+OPEN_GAP_KINDS = ("not_scraped", "not_in_source", "type_mismatch", "empty_help", "unresolved",
+                  "stale_requirements", "stale_overrides", "override_disagrees")
+
+
+def load_overrides(path):
+    """The metrics object of an overrides file, checked for shape."""
+    with open(path, encoding="utf-8") as f:
+        data = json.load(f)
+    metrics = data.get("metrics") if isinstance(data, dict) else None
+    if not isinstance(metrics, dict):
+        raise ValueError("it has no metrics object")
+    for name, override in metrics.items():
+        if not isinstance(override, dict):
+            raise ValueError(f"the override for {name} is not an object")
+        labels = override.get("labels")
+        if labels is not None and not (isinstance(labels, list) and all(
+                isinstance(label, dict) and label.get("name") for label in labels)):
+            raise ValueError(f"the labels of {name} must be a list of objects with a name")
+    return metrics
+
+
+def apply_overrides(dataset, overrides, keep_requires=frozenset()):
+    """Merge what writers added into the dataset.
+
+    For a metric the cluster exported, the scrape decides which labels exist
+    and an override only describes them. For a metric the cluster did not
+    export, the override's labels are the labels, which is what lets the
+    reference be complete before the cluster setup catches up.
+
+    An override is a stopgap or enrichment. The stopgap parts are compared
+    with what the tooling produced by itself, before the override is applied,
+    and every part that no longer changes anything is listed as redundant so
+    it can be deleted (see retire_overrides).
+
+    keep_requires names the metrics whose tooling requirements hold only for
+    some releases: their `requires` override may still be what another
+    release reads, so it is never redundant.
+
+    Returns {"stale": names not in the dataset, "covered": unscraped metrics
+    whose labels an override gives, "disagrees": exported metrics whose
+    override names a label the scrape does not have, "redundant": [{name,
+    field, reason}]}.
+    """
+    result = {"stale": [], "covered": [], "disagrees": [], "redundant": []}
+
+    def redundant(name, field, reason):
+        result["redundant"].append({"name": name, "field": field, "reason": reason})
+
+    for name in sorted(overrides):
+        override = overrides[name]
+        entry = dataset["metrics"].get(name)
+        if entry is None:
+            result["stale"].append(name)
+            continue
+        # What the tooling says without the override.
+        if isinstance(override.get("description"), str) and \
+                " ".join(override["description"].split()) == " ".join(entry["source_description"].split()):
+            redundant(name, "description", "the help string in Redpanda now says the same")
+        if "unit" in override and override["unit"] == entry["unit"]:
+            redundant(name, "unit", "the tooling gives the same unit")
+        if "requires" in override and name not in keep_requires and override["requires"] == [
+                {key: value for key, value in item.items() if key != "evidence"} for item in entry.get("requires", [])]:
+            redundant(name, "requires", "the tooling gives the same requirements")
+        for field in OVERRIDE_FIELDS:
+            if field not in override:
+                continue
+            value = override[field]
+            if field == "description" and isinstance(value, list):
+                # Paragraphs, some for one audience only.
+                shared, cloud, self_managed = split_audiences(value)
+                if shared:
+                    entry["description"] = "\n\n".join(shared)
+                    entry["provenance"]["description"] = "override"
+                if cloud:
+                    entry["description_cloud_only"] = cloud
+                if self_managed:
+                    entry["description_self_managed_only"] = self_managed
+                continue
+            entry[field] = value
+            entry["provenance"][field] = "override"
+        if "labels" not in override:
+            continue
+        wanted = [{key: label[key] for key in ("name", "description", "values") if key in label}
+                  for label in override["labels"]]
+        if not entry["observed"]:
+            entry["labels"] = wanted
+            entry["provenance"]["labels"] = "override"
+            result["covered"].append(name)
+            continue
+        scraped = {label["name"]: label for label in entry["labels"]}
+        unknown = [label["name"] for label in wanted if label["name"] not in scraped]
+        if unknown:
+            result["disagrees"].append({"name": name, "endpoint": entry["endpoint"], "labels_not_scraped": unknown})
+        for label in wanted:
+            if label["name"] not in scraped:
+                redundant(name, f"labels[{label['name']}]", "the cluster exports this metric without that label")
+            elif len(label) == 1:
+                # Only a name: it stood in for the scrape, which now has it.
+                redundant(name, f"labels[{label['name']}]", "the cluster now exports this label")
+            else:
+                scraped[label["name"]].update({key: value for key, value in label.items() if key != "name"})
+        if not wanted:
+            redundant(name, "labels", "the cluster now exports this metric")
+    return result
+
+
+AUDIENCE_PREFIXES = (("cloud-only:", 1), ("self-managed-only:", 2))
+
+
+def split_audiences(paragraphs):
+    """Split description paragraphs into (for everyone, Cloud only, Self-Managed only)."""
+    groups = ([], [], [])
+    for paragraph in paragraphs:
+        text = str(paragraph).strip()
+        for prefix, index in AUDIENCE_PREFIXES:
+            if text.startswith(prefix):
+                groups[index].append(text[len(prefix):].strip())
+                break
+        else:
+            groups[0].append(text)
+    return groups
+
+
+def release_order(tag):
+    """A sort key for a release tag, with a release candidate before its release. None for a branch."""
+    match = re.match(r"^v(\d+)\.(\d+)\.(\d+)(?:-rc(\d+))?$", tag.strip())
+    if not match:
+        return None
+    major, minor, patch, candidate = match.groups()
+    return (int(major), int(minor), int(patch), int(candidate) if candidate else float("inf"))
+
+
+def documented_before(dataset_dir, tag):
+    """Names of the metrics in the datasets of releases older than this one.
+
+    This is the proof that a metric was removed: an earlier release documented
+    it, and the source at this release no longer registers it. A metric that
+    no earlier dataset has may belong to a newer release, so its absence here
+    proves nothing.
+    """
+    current = release_order(tag)
+    names = set()
+    if current is None or not dataset_dir or not os.path.isdir(dataset_dir):
+        return names
+    for file_name in os.listdir(dataset_dir):
+        match = re.match(r"^redpanda-metrics-(v.+)\.json$", file_name)
+        other = release_order(match.group(1)) if match else None
+        if other is None or other >= current:
+            continue
+        try:
+            with open(os.path.join(dataset_dir, file_name), encoding="utf-8") as f:
+                names.update(json.load(f).get("metrics", {}))
+        except (OSError, ValueError):
+            logging.warning(f"Could not read {file_name} in {dataset_dir}, so it proves no metric was removed.")
+    return names
+
+
+def retire_overrides(path, redundant, planned_from=None):
+    """Delete the redundant parts of the overrides file, and say what went.
+
+    An override that stood in for something the tooling now produces has done
+    its job. Enrichment on a metric that is still in the release is never
+    touched: a section, use cases, usage text, Cloud availability, related
+    properties and topics, audience paragraphs, and the description or values
+    of a label. An override whose metric an earlier release had and this
+    release does not goes whole, enrichment included, because it has nothing
+    to apply to.
+
+    planned_from is the metrics object the plan was made from, as JSON with
+    sorted keys. The file is read again here, so when a writer changed it
+    after the plan was made, nothing is deleted.
+    """
+    with open(path, encoding="utf-8") as f:
+        document = json.load(f)
+    metrics = document["metrics"]
+    if planned_from is not None and json.dumps(metrics, sort_keys=True) != planned_from:
+        raise ValueError("it changed after this run read it, so run again")
+    for item in redundant:
+        override = metrics.get(item["name"])
+        if override is None:
+            continue
+        field = item["field"]
+        if not field:
+            # The whole override: its metric is not in this release.
+            del metrics[item["name"]]
+            continue
+        if field.startswith("labels["):
+            label_name = field[len("labels["):-1]
+            override["labels"] = [label for label in override.get("labels", []) if label.get("name") != label_name]
+            # Only here: an empty list on another override is the writer's
+            # statement that an unexported metric has no labels, and it
+            # covers that gap.
+            if not override["labels"]:
+                del override["labels"]
+        else:
+            override.pop(field, None)
+        if field == "description":
+            # The note about where the fix was sent goes with the text it describes.
+            override.pop("upstream_ref", None)
+        if not [key for key in override if key != "_comment"]:
+            del metrics[item["name"]]
+    # A temp file and a rename, so a failed write never leaves half a file.
+    tmp = f"{path}.tmp-{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            # Writers edit this file, so keep their characters as typed.
+            json.dump(document, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def observed_before(dataset_dir, tag):
+    """Names of the metrics an earlier release's dataset has as scraped.
+
+    An override's labels cover a metric the cluster has never exported. For
+    one an earlier release's cluster did export, they would hide that the
+    scrape lost it.
+    """
+    current = release_order(tag)
+    names = set()
+    if current is None or not dataset_dir or not os.path.isdir(dataset_dir):
+        return names
+    for file_name in os.listdir(dataset_dir):
+        match = re.match(r"^redpanda-metrics-(v.+)\.json$", file_name)
+        other = release_order(match.group(1)) if match else None
+        if other is None or other >= current:
+            continue
+        try:
+            with open(os.path.join(dataset_dir, file_name), encoding="utf-8") as f:
+                metrics = json.load(f).get("metrics", {})
+            names.update(name for name, entry in metrics.items() if isinstance(entry, dict) and entry.get("observed"))
+        except (OSError, ValueError, AttributeError):
+            logging.warning(f"Could not read {file_name} in {dataset_dir}.")
+    return names
+
+
 def count_missing(inventory, public_texts, internal_texts, expected_absent):
     """How many source families are not in the scrape and have no written reason."""
     missing = 0
@@ -345,7 +588,8 @@ def check_completeness(inventory, public_texts, internal_texts, expected_absent)
     at a new metric for the first time.
     """
     gaps = {"count": 0, "not_scraped": [], "not_in_source": [], "type_mismatch": [], "empty_help": [],
-            "unresolved": [], "stale_requirements": []}
+            "unresolved": [], "stale_requirements": [], "stale_overrides": [], "override_disagrees": [],
+            "covered_by_override": [], "redundant_overrides": [], "retired_overrides": []}
     for endpoint, texts in (("public", public_texts), ("internal", internal_texts)):
         source = inventory[endpoint]
         result = metrics_reconcile.reconcile_endpoint(
@@ -421,6 +665,15 @@ def parse_args(argv):
     parser.add_argument("--requirements", metavar="PATH",
                         help="JSON that says what a cluster needs before it exports each group of metrics "
                              "(docker-compose/metrics/requirements.json). Copied into the dataset as each metric's requires list")
+    parser.add_argument("--overrides", metavar="PATH",
+                        help="JSON of what writers add to the generated data (docs-data/metric-overrides.json): reader "
+                             "text, sections, usage, and the labels of a metric the cluster did not export. An override "
+                             "that gives the labels of such a metric covers its gap")
+    parser.add_argument("--retire-overrides", action="store_true",
+                        help="With --overrides and --inventory, delete from that file every part that no longer changes "
+                             "anything: text that now matches Redpanda, labels that stood in for a metric the cluster "
+                             "now exports, and the whole override of a metric that an earlier dataset in --dataset-dir has "
+                             "and the source no longer registers")
     parser.add_argument("--strict", action="store_true",
                         help="With --inventory, fail (exit 4) and write nothing when the scrape does not match the "
                              "inventory. Without this flag the gaps are reported in metrics-gaps.json and the output is "
@@ -436,6 +689,11 @@ def main(argv=None):
         # One summary line per poll, not one line per missing family. Errors
         # still show, so an unreadable input says which and why.
         logging.getLogger().setLevel(logging.ERROR)
+    if args.retire_overrides and not args.inventory:
+        # Without the source inventory, a metric the cluster did not export
+        # looks like a metric that is gone, and its override would be deleted.
+        logging.error("--retire-overrides needs --inventory. Exiting.")
+        return EXIT_FAILURE
     tag_modified = args.version.strip()
     if not tag_modified:
         logging.error("Version must not be empty. Exiting.")
@@ -474,6 +732,9 @@ def main(argv=None):
     # Versioned output for diffing between releases. Created once the run
     # knows it will write: --check-only and a strict failure write nothing.
     output_dir = args.output_dir or os.path.join(repo_root, "autogenerated", tag_modified, "metrics")
+    # Where the dataset is written, and so where earlier releases' datasets
+    # are read from. The macros only load files for a release tag.
+    history_dir = args.dataset_dir if args.dataset_dir and RELEASE_TAG_RE.match(tag_modified) else output_dir
 
     # The family-level dataset the macros and the docs MCP server read.
     # metrics.json keeps its shape for the tools that already read it.
@@ -522,10 +783,25 @@ def main(argv=None):
         except (OSError, ValueError) as e:
             logging.error(f"Cannot read the requirements file {args.requirements}: {e}. Exiting.")
             return EXIT_FAILURE
+    overrides = {}
+    if args.overrides:
+        try:
+            overrides = load_overrides(args.overrides)
+        except (OSError, ValueError) as e:
+            logging.error(f"Cannot read the overrides file {args.overrides}: {e}. Exiting.")
+            return EXIT_FAILURE
+    # What the retirement plan is made from, to compare before the rewrite.
+    overrides_as_read = json.dumps(overrides, sort_keys=True)
     gaps = None
     if inventory:
         gaps = check_completeness(inventory, public_texts, internal_texts, expected_absent)
-        if gaps["count"] and args.strict:
+        # Labels cover only a metric no earlier release's cluster exported.
+        # One an earlier cluster did export is a scrape that lost it.
+        seen_before = observed_before(history_dir, tag_modified)
+        uncovered = [gap for gap in gaps["not_scraped"]
+                     if "labels" not in overrides.get(gap["name"], {}) or gap["name"] in seen_before]
+        other = gaps["count"] - len(gaps["not_scraped"])
+        if (uncovered or other) and args.strict:
             logging.error("The scrape does not match the source inventory. Nothing was written.")
             return EXIT_INCOMPLETE
     generated_from = {"sources": len(public_sources)}
@@ -571,13 +847,81 @@ def main(argv=None):
         logging.warning(
             f"The requirement '{requirement_id}' in {args.requirements} matches no metric. "
             "Its metrics were renamed or removed, so the entry needs an update.")
+    # A requirement limited to some releases may be in the dataset of one
+    # release and not another, so a requires override for its metrics stays.
+    bounded = {name for name in families["metrics"] for requirement in requirements
+               if requirement.get("releases")
+               and any(fnmatch.fnmatchcase(name, pattern) for pattern in requirement["metrics"])}
+    overridden = apply_overrides(families, overrides, keep_requires=bounded)
+    for name in ([] if args.retire_overrides else overridden["stale"]):
+        logging.warning(
+            f"The override for '{name}' in {args.overrides} matches no metric in this release. "
+            "The metric was renamed or removed, so the override needs an update.")
+    for item in overridden["disagrees"]:
+        logging.warning(
+            f"The override for '{item['name']}' names labels the cluster does not export: "
+            f"{', '.join(item['labels_not_scraped'])}. The scrape is right, so the override needs an update.")
+    if args.retire_overrides and overridden["stale"]:
+        # A whole override is deleted only on proof that its metric was
+        # removed: an earlier release's dataset documents it, and the source at
+        # this release no longer registers it. Every other stale override stays
+        # and is reported. Its metric may have a written reason for not being
+        # exported, or may belong to a newer release than the one generated.
+        registered = set(inventory["public"]) | set(inventory["internal"])
+        earlier = documented_before(history_dir, tag_modified)
+        # The source proves a metric gone only when it is the source of this
+        # release and every registration in it was read.
+        proof = (inventory.get("ref") or "").lstrip("v") == tag_modified.lstrip("v") and not inventory.get("unresolved")
+        if not proof:
+            logging.warning(
+                f"The source inventory is for {inventory.get('ref') or 'an unknown ref'} or has registrations "
+                f"it could not read, so it cannot prove a metric was removed in {tag_modified}. "
+                "No override is deleted whole.")
+        gone = [name for name in overridden["stale"] if proof and name not in registered and name in earlier]
+        overridden["redundant"] += [
+            {"name": name, "field": "", "reason": "an earlier release had this metric and this release does not"}
+            for name in gone]
+        overridden["stale"] = [name for name in overridden["stale"] if name not in gone]
+        for name in overridden["stale"]:
+            if name in registered:
+                logging.warning(
+                    f"The override for '{name}' in {args.overrides} is for a metric that has a written reason for "
+                    "not being exported, so it is not documented and the override has nothing to apply to.")
+            else:
+                logging.warning(
+                    f"The override for '{name}' in {args.overrides} matches no metric in this release, and no "
+                    "earlier dataset has that metric, so it was not deleted. It may be for a newer release.")
+    # The overrides file is rewritten last, once every output is written, so
+    # a failed run leaves it as it was.
+    retire_plan = overridden["redundant"] if args.retire_overrides else []
+    if retire_plan:
+        # A label the override wrongly named goes from the file with the
+        # plan, so it is not something a person has to fix.
+        overridden["disagrees"] = []
+    elif overridden["redundant"]:
+        logging.warning(
+            f"{len(overridden['redundant'])} parts of {args.overrides} no longer change anything. "
+            "Run with --retire-overrides to delete them.")
     if gaps is not None:
         gaps["stale_requirements"] = stale_requirements
-        gaps["count"] += len(stale_requirements)
-    dataset_dir = output_dir
+        gaps["stale_overrides"] = overridden["stale"]
+        gaps["override_disagrees"] = overridden["disagrees"]
+        key = "retired_overrides" if args.retire_overrides else "redundant_overrides"
+        gaps[key] = overridden["redundant"]
+        # A metric the cluster did not export is complete once a writer has
+        # given its labels. It stays listed, because nothing has confirmed
+        # those labels against a running broker yet.
+        covered = set(overridden["covered"]) - seen_before
+        for name in sorted(set(overridden["covered"]) & seen_before):
+            logging.error(
+                f"{name} was exported by an earlier release's cluster and not by this one. The labels in "
+                f"{args.overrides} do not cover that: the cluster setup lost the feature that exports it.")
+        gaps["covered_by_override"] = [gap for gap in gaps["not_scraped"] if gap["name"] in covered]
+        gaps["not_scraped"] = [gap for gap in gaps["not_scraped"] if gap["name"] not in covered]
+        gaps["count"] = sum(len(gaps[kind]) for kind in OPEN_GAP_KINDS)
+    dataset_dir = history_dir
     if args.dataset_dir:
-        if RELEASE_TAG_RE.match(tag_modified):
-            dataset_dir = args.dataset_dir
+        if dataset_dir == args.dataset_dir:
             ensure_directory_exists(dataset_dir)
         else:
             logging.info(
@@ -624,6 +968,16 @@ def main(argv=None):
         output_asciidoc(internal_metrics, os.path.join(reference_pages_dir, "internal-metrics-reference.adoc"))
     else:
         logging.info(f"Reference pages left unchanged; merge the new metrics from {output_dir} into them by hand, or pass --write-pages without --skip-pages to overwrite the pages")
+
+    if retire_plan:
+        try:
+            retire_overrides(args.overrides, retire_plan, overrides_as_read)
+        except (OSError, ValueError) as e:
+            logging.error(f"Could not rewrite {args.overrides}: {e}. It is unchanged.")
+            return EXIT_FAILURE
+        for item in retire_plan:
+            what = f"{item['name']}.{item['field']}" if item["field"] else item["name"]
+            logging.info(f"Retired the override {what}: {item['reason']}.")
     logging.info(f"✅ Generated {len(public_metrics)} public metrics and {len(internal_metrics)} internal metrics from {len(public_sources)} source(s)")
     return 0
 

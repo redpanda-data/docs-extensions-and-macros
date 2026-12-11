@@ -158,6 +158,7 @@ void probe::setup_second() {
 }
 void probe::setup_status() {
     namespace sm = ss::metrics;
+    vlog(logger.debug, "a string that names sm::make_gauge(name) is not a registration");
     _public_status.add_group(
       prometheus_sanitize::metrics_name("knob_status"),
       {sm::make_gauge("up", [this] { return 1; }, sm::description("Whether the knob is up"))});
@@ -264,6 +265,8 @@ class handle_probe {
 namespace edge {
 void queue_probe::setup() {
     namespace sm = ss::metrics;
+    // A prefixed character literal holding a double quote must not start a string.
+    auto quote = L'"';
     _metrics.add_group(
       prometheus_sanitize::metrics_name("edge:queue"),
       {sm::make_queue_length("pending", [this] { return _pending; }, sm::description("Items waiting"))});
@@ -538,6 +541,10 @@ describeIfReady('metrics source inventory', () => {
 
     it('scans a file that only uses make_queue_length and maps it to gauge', () => {
       expect(edge.internal.vectorized_edge_queue_pending).toMatchObject({ type: 'gauge', help: 'Items waiting' })
+    })
+
+    it("finds a registration after a prefixed character literal such as L'\"'", () => {
+      expect(edge.internal.vectorized_edge_queue_pending).toBeDefined()
     })
   })
 
