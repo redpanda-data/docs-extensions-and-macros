@@ -387,8 +387,8 @@ const tools = [
         },
         surface: {
           type: 'string',
-          description: 'Which API surfaces to bundle (optional, defaults to "both")',
-          enum: ['admin', 'connect', 'both']
+          description: 'Which API surfaces to bundle (optional, defaults to "both", which means admin and connect)',
+          enum: ['admin', 'connect', 'schema-registry', 'http-proxy', 'both']
         },
         out_admin: {
           type: 'string',
@@ -397,6 +397,14 @@ const tools = [
         out_connect: {
           type: 'string',
           description: 'Output path for connect API (optional, defaults to "connect/redpanda-connect-api.yaml")'
+        },
+        out_schema_registry: {
+          type: 'string',
+          description: 'Output path for Schema Registry API (optional, defaults to "schema-registry/schema-registry.json")'
+        },
+        out_http_proxy: {
+          type: 'string',
+          description: 'Output path for HTTP Proxy API (optional, defaults to "http-proxy/http-proxy.json")'
         },
         admin_major: {
           type: 'string',
@@ -506,16 +514,20 @@ const tools = [
         },
         extracted: {
           type: 'string',
-          description: 'Path to the extracted source JSON. Properties: the property extractor\'s RAW --output file, without overrides applied (alternative to "repo"). rpk: the newest docs-data/rpk-v<version>.json snapshot; the audit compares against its raw_tree (pre-override help text)'
+          description: 'Path to the extracted source JSON. Properties: the property extractor\'s RAW --output file, without overrides applied (alternative to "repo"). rpk: the newest docs-data/rpk-v<version>.json snapshot; the audit compares against its raw_tree (pre-override help text). metrics: the output of tools/metrics/extract_source.py'
         },
         repo: {
           type: 'string',
-          description: 'Alternative to "extracted". Properties: a redpanda checkout to extract raw source strings from. rpk: a streaming-enterprise src/go/rpk directory to build rpk in and read --print-tree from; UPSTREAMABLE rows also get source_file/source_line'
+          description: 'Alternative to "extracted". Properties: a redpanda checkout to extract raw source strings from. rpk: a streaming-enterprise src/go/rpk directory to build rpk in and read --print-tree from; UPSTREAMABLE rows also get source_file/source_line. metrics: a streaming-enterprise checkout, read at HEAD or at "ref"'
+        },
+        ref: {
+          type: 'string',
+          description: 'metrics only: the git ref "repo" is read at (optional, defaults to HEAD)'
         },
         surface: {
           type: 'string',
           description: 'Override surface to audit (optional, defaults to "properties")',
-          enum: ['properties', 'rpk']
+          enum: ['properties', 'rpk', 'metrics']
         },
         output: {
           type: 'string',
