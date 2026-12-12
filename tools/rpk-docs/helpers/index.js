@@ -410,10 +410,11 @@ function repeat(n, options) {
  * @returns {string} String with escaped pipes
  */
 function escapePipes(str) {
-  if (!str) return ''
+  if (str === undefined || str === null || str === '') return ''
   // Escape literal pipe characters that would break AsciiDoc tables
-  // Use {vbar} which is an AsciiDoc attribute for the pipe character
-  return str.replace(/\|/g, '{vbar}')
+  // Use {vbar} which is an AsciiDoc attribute for the pipe character.
+  // Flag types and valid values can be numbers or pflag enums ("legacy|channel").
+  return String(str).replace(/\|/g, '{vbar}')
 }
 
 /**
@@ -429,6 +430,10 @@ function wrapDescriptionPassthrough(str) {
     // pass:q[] skips special-character substitution, so a placeholder such as
     // <agent> would reach the HTML raw and be dropped as an unknown tag.
     const escaped = str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      // pass:q[] does not honor the `+...+` passthrough that flag globs use
+      // (`+--teams-*+`), so two globs would render their * as bold. Write
+      // the span as plain inline code with each * as a character reference.
+      .replace(/`\+([^`]*?)\+`/g, (m, inner) => '`' + inner.replace(/\*/g, '&#42;') + '`')
     return `pass:q[${escaped}]`
   }
   return str

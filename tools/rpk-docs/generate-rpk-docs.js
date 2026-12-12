@@ -6,6 +6,9 @@ const handlebars = require('handlebars')
 const helpers = require('./helpers')
 const { formatInlineCode } = require('../../extension-utils/inline-code')
 
+// Go's %q escapes for control characters
+const GO_CONTROL_ESCAPES = { '\x07': '\\a', '\b': '\\b', '\f': '\\f', '\n': '\\n', '\r': '\\r', '\t': '\\t', '\v': '\\v' }
+
 /**
  * The default to print in a flag's row, or undefined to print none. Follows
  * cobra's --help: zero values ("", 0, false, [], 0s) are not shown. A
@@ -25,6 +28,11 @@ function flagDefaultToShow (flag) {
   // A path under a home directory comes from the machine that saved the
   // snapshot (rpk plugin install --dir gave /root/.local/bin), not from rpk.
   if (typeof value === 'string' && /^(?:~|\/root|\/home\/[^/]+|\/Users\/[^/]+|[A-Za-z]:\\Users\\[^\\]+)(?:[/\\]|$)/.test(value)) return undefined
+  // A control character (the newline in rpk topic produce's "%v\n") would
+  // break the Default code span. rpk --help prints defaults with Go's %q,
+  // so show it escaped the same way.
+  const escapeControl = v => typeof v === 'string' ? v.replace(/[\x00-\x1f\x7f]/g, c => GO_CONTROL_ESCAPES[c] || '\\x' + c.charCodeAt(0).toString(16).padStart(2, '0')) : v
+  value = Array.isArray(value) ? value.map(escapeControl) : escapeControl(value)
   return helpers.formatDefault(value, flag.type)
 }
 
@@ -900,6 +908,28 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
     // a deeply indented line mid-chunk is a wrapped continuation of a table
     // row or list item and belongs to the converters below.
     const atChunkStart = result.length === 0 || result[result.length - 1].trim() === ''
+
+    // Commented commands: an indented run where every line ends in a shell
+    // comment ("    analyze foo bar   # analyze topics foo and bar", rpk
+    // topic analyze). The aligned comments are not a Value/Description
+    // table: keep the commands and their comments as one shell block.
+    const COMMENTED_COMMAND = /^[ \t]{2,}[^\s#].*?\S[ \t]{2,}#\s/
+    if (atChunkStart && COMMENTED_COMMAND.test(line)) {
+      let j = i
+      while (j < lines.length && COMMENTED_COMMAND.test(lines[j])) j++
+      if (j - i >= 2) {
+        const run = lines.slice(i, j)
+        const indent = Math.min(...run.map(l => l.search(/\S/)))
+        const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
+        codeBlockStore.push(`\n[,bash]\n----\n${run.map(l => l.slice(indent).trimEnd()).join('\n')}\n----\n`)
+        result.push('')
+        result.push(placeholder)
+        result.push('')
+        i = j
+        continue
+      }
+    }
+
     if (
       (
         (prevNonBlank && /:\s*$/.test(prevNonBlank) && /^[ ]{2,}\S/.test(line)) ||
@@ -919,10 +949,14 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
       // separating columns) are definition tables, not code: leave them for
       // the indented-table/YAML converters below.
       const alignedLines = blockLines.filter(l => /\S\s{2,}\S/.test(l.trim())).length
-      if (alignedLines < 2) {
+      // Source code is code however it is aligned: a Go struct's fields line
+      // up in columns too (rpk plugin's pluginHelp), and the table converter
+      // skips any text with a type declaration, so it would end up as prose.
+      const goDecl = /^\s*(?:type\s+\w+\s+(?:struct|interface)|func\b.*)\s*\{\s*$/.test(blockLines[0])
+      if (alignedLines < 2 || goDecl) {
         const indent = Math.min(...blockLines.filter(l => l.trim() !== '').map(l => l.search(/\S/)))
         const dedented = blockLines.map(l => l.slice(indent)).join('\n')
-        const codeBlock = `\n[,text]\n----\n${dedented}\n----\n`
+        const codeBlock = `\n[,${goDecl ? 'go' : 'text'}]\n----\n${dedented}\n----\n`
         const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
         codeBlockStore.push(codeBlock)
         result.push('')
@@ -1480,10 +1514,14 @@ function applyTextTransformations(text, customTransformations, options = {}) {
  * @param {Object|null} customTransformations
  * @returns {string}
  */
+// An indented example line: two or more spaces, or a tab (gofmt-style help
+// text such as rpk cluster connections list indents with one tab).
+const INDENTED_EXAMPLE_RE = /^(?:\t|\s{2,})\S/
+
 function applyTextTransformationsToExamples(text, customTransformations) {
   if (!text || !customTransformations?.replacements) return text
   return text.split('\n').map(line =>
-    /^[ ]{2,}\S/.test(line)
+    INDENTED_EXAMPLE_RE.test(line)
       ? applyTextTransformations(line, customTransformations, { code: true })
       : applyTextTransformations(line, customTransformations)
   ).join('\n')
@@ -1833,8 +1871,8 @@ function formatDescription(desc, customTransformations = null, options = {}) {
     // Fix fragmented backticks like `rpk` `--version` → rpk --version
     .replace(/`rpk`\s*`(--?[a-z][-a-z0-9]*)`/gi, 'rpk $1')
     // Remove single quotes around flags: '--flag' → --flag (backticks added later)
-    // Also handles '--flag/-f', '--flag help', and similar patterns
-    .replace(/'(--[a-z][-a-z0-9]*(?:\/-[a-z])?(?:\s+\w+)?)'/gi, '$1')
+    // Also handles '--flag=value', '--flag/-f', '--flag help', and similar patterns
+    .replace(/'(--[a-z][-a-z0-9]*(?:=[^'\s]+)?(?:\/-[a-z])?(?:\s+\w+)?)'/gi, '$1')
     .replace(/'(-[a-z])'/gi, '$1')
     // Single-quoted constants are code: state and enum names such as
     // 'FAILED_OVER' or 'ACTIVE' (rpk shadow failover). Uppercase only, so
@@ -1962,14 +2000,17 @@ function formatDescription(desc, customTransformations = null, options = {}) {
       // and every segment of a dotted name (--local-config.a.b=false).
       // A flag family glob (--teams-*) is one span too, as a passthrough:
       // two plain spans holding * render the text between them in bold.
-      return part.replace(/(?<!rpk\s)(--[a-z][-a-z0-9]*(?:\.[a-z][-a-z0-9]*)*(?:=[^\s,;.)\]]+)?)(?<=-)(\*)|(?<!rpk\s)(--[a-z][-a-z0-9]*(?:\.[a-z][-a-z0-9]*)*(?:=[^\s,;.)\]]+)?)/gi,
+      // A quote never belongs to the value: it closes a quoted flag.
+      return part.replace(/(?<!rpk\s)(--[a-z][-a-z0-9]*(?:\.[a-z][-a-z0-9]*)*(?:=[^\s,;.)\]']+)?)(?<=-)(\*)|(?<!rpk\s)(--[a-z][-a-z0-9]*(?:\.[a-z][-a-z0-9]*)*(?:=[^\s,;.)\]']+)?)/gi,
         (match, globFlag, star, flag) => globFlag ? `\`+${globFlag}*+\`` : `\`${flag}\``)
     } else {
       // Inside backticks - don't modify
       return part
     }
   }).join('`')
-  result = result.replace(/(?<!`|-)(-[a-zA-Z])(?![a-zA-Z-])/g, '`$1`')
+  // A short flag starts a token and ends it: the -v in guardrails-v2 is part
+  // of a name, not a flag.
+  result = result.replace(/(?<![\w`-])(-[a-zA-Z])(?![\w-])/g, '`$1`')
 
   // A bare command followed by its flags ("run rpk topic list -r") is one
   // command, but the passes above wrap the command path and each flag
@@ -2184,7 +2225,7 @@ function formatExamples(text) {
 
   while (i < lines.length) {
     const line = lines[i]
-    const isIndented = /^\s{2,}\S/.test(line)
+    const isIndented = INDENTED_EXAMPLE_RE.test(line)
 
     if (isIndented && line.trim().startsWith('#')) {
       // Comment line — render as a description paragraph outside the code block
@@ -2199,7 +2240,7 @@ function formatExamples(text) {
       // indent rather than trimming each line, so multi-line commands with
       // backslash continuations keep their relative indentation.
       const run = []
-      while (i < lines.length && /^\s{2,}\S/.test(lines[i]) && !lines[i].trim().startsWith('#')) {
+      while (i < lines.length && INDENTED_EXAMPLE_RE.test(lines[i]) && !lines[i].trim().startsWith('#')) {
         run.push(lines[i])
         i++
       }
@@ -2252,48 +2293,42 @@ function filterExamples(text, excludePatterns) {
   if (!text || !excludePatterns || excludePatterns.length === 0) return text
 
   const patterns = excludePatterns.map(p => new RegExp(p, 'i'))
+  const matches = s => patterns.some(pattern => pattern.test(s))
+  const isCommand = l => INDENTED_EXAMPLE_RE.test(l) && !l.trim().startsWith('#')
   const lines = text.split('\n')
   const filteredLines = []
   let i = 0
 
+  // Filter whole examples. An example is its caption (prose lines, or
+  // indented "# comment" lines as rpk ai and rpk k8s write them) and the
+  // indented commands after it. Each command is matched on its own, joined
+  // across trailing backslashes, so excluding one command of a run keeps
+  // the others. A caption that matches drops its whole example, and a
+  // caption whose commands are all dropped goes with them.
   while (i < lines.length) {
-    const line = lines[i]
-    const nextLine = lines[i + 1] || ''
-
-    // Check if next line is an indented command (2+ spaces)
-    if (/^\s{2,}\S/.test(nextLine)) {
-      // This is a description + command pair
-      const shouldExclude = patterns.some(pattern =>
-        pattern.test(line) || pattern.test(nextLine.trim())
-      )
-      if (!shouldExclude) {
-        filteredLines.push(line)
-        filteredLines.push(nextLine)
-      }
-      i += 2
-    } else if (/^\s{2,}\S/.test(line)) {
-      // Standalone indented command
-      const shouldExclude = patterns.some(pattern => pattern.test(line.trim()))
-      if (!shouldExclude) {
-        filteredLines.push(line)
-      }
+    if (lines[i].trim() === '') {
+      filteredLines.push(lines[i])
       i++
-    } else if (line.trim() === '') {
-      // Blank line - keep it unless previous content was excluded
-      filteredLines.push(line)
-      i++
-    } else {
-      // Regular line (description without following command, etc.)
-      const shouldExclude = patterns.some(pattern => pattern.test(line))
-      if (!shouldExclude) {
-        filteredLines.push(line)
-      }
-      i++
+      continue
     }
+    const caption = []
+    while (i < lines.length && lines[i].trim() !== '' && !isCommand(lines[i])) caption.push(lines[i++])
+    const commands = []
+    while (i < lines.length && isCommand(lines[i])) {
+      const command = [lines[i++]]
+      while (/\\\s*$/.test(command[command.length - 1]) && i < lines.length && lines[i].trim() !== '') command.push(lines[i++])
+      commands.push(command)
+    }
+    if (caption.some(l => matches(l.trim()))) continue
+    // Match on the command as one line, without the continuation backslashes.
+    const kept = commands.filter(command => !matches(command.map(l => l.trim().replace(/\s*\\$/, '')).join(' ')))
+    if (commands.length > 0 && kept.length === 0) continue
+    filteredLines.push(...caption, ...kept.flat())
   }
 
-  // Clean up multiple consecutive blank lines
-  return filteredLines.join('\n').replace(/\n{3,}/g, '\n\n').trim()
+  // Clean up multiple consecutive blank lines. Trim blank lines only, so the
+  // first example keeps its indentation.
+  return trimBlankLines(filteredLines.join('\n').replace(/\n(?:[ \t]*\n){2,}/g, '\n\n'))
 }
 
 /**
