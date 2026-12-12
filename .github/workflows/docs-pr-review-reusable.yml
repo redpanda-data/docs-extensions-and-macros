@@ -217,6 +217,13 @@ on:
 
 env:
   REVIEW_STATUS_CONTEXT: docs-review
+  # The model for best_fit_review and ticket_delta. Every other model job
+  # uses claude-skill's default (Opus 5). Replayed on the same 11 PRs
+  # (8 best-fit, 3 ticket-delta), Sonnet 5 cost 57% less than Opus 5 and
+  # found at least as many blockers that held up, and none that did not.
+  # The id works through claude-code-provider-adp: docs'
+  # upstream-doc-strings.yml calls it through the same provider.
+  LIGHT_REVIEW_MODEL: us.anthropic.claude-sonnet-5
   # The goal every review prompt opens with. One copy, so the reviews can't
   # drift apart on it.
   REVIEW_GOAL: >-
@@ -1476,6 +1483,7 @@ jobs:
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
+          gateway_model: ${{ env.LIGHT_REVIEW_MODEL }}
           prompt: >
             ${{ env.REVIEW_GOAL }}
             Review pull request ${{ inputs.pr_number }} in
@@ -1600,12 +1608,14 @@ jobs:
           # a PR that edits one header line on 200 pages is not blocked by
           # those pages' old images. A file the API sends without a patch
           # (binary, or too large), or a new file, gets `--- /dev/null`, which
-          # any unified-diff reader takes as changed throughout. A removed
+          # any unified-diff reader takes as changed throughout. So does a
+          # renamed file, without its patch: a move to another module changes
+          # where every image on the page resolves. A removed
           # file, and the old path of a rename, get `+++ /dev/null`. The lint
           # puts every path in the diff in scope, so a page that still uses an
           # image the PR deleted or renamed stays blocked.
           gh api --paginate "repos/$R/pulls/$PR/files" \
-            --jq '.[] | (if .status == "renamed" and .previous_filename then "diff --git a/\(.previous_filename) b/\(.previous_filename)\n--- a/\(.previous_filename)\n+++ /dev/null\n" else empty end), (if .status == "removed" then "diff --git a/\(.filename) b/\(.filename)\n--- a/\(.filename)\n+++ /dev/null\n" else "diff --git a/\(.filename) b/\(.filename)\n--- \(if .status == "added" or .patch == null then "/dev/null" else "a/\(.filename)" end)\n+++ b/\(.filename)\n\(.patch // "")" end)' > "$LINT_DIR/pr.diff"
+            --jq '.[] | (if .status == "renamed" and .previous_filename then "diff --git a/\(.previous_filename) b/\(.previous_filename)\n--- a/\(.previous_filename)\n+++ /dev/null\n" else empty end), (if .status == "removed" then "diff --git a/\(.filename) b/\(.filename)\n--- a/\(.filename)\n+++ /dev/null\n" else "diff --git a/\(.filename) b/\(.filename)\n--- \(if .status == "added" or .status == "renamed" or .patch == null then "/dev/null" else "a/\(.filename)" end)\n+++ b/\(.filename)\n\(if .status == "renamed" then "" else .patch // "" end)" end)' > "$LINT_DIR/pr.diff"
           # Only a doc_tools_version that ships --diff-file gets it; an older
           # pin keeps the whole-page behavior instead of a usage error.
           DIFF_ARGS=()
@@ -1859,6 +1869,7 @@ jobs:
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
+          gateway_model: ${{ env.LIGHT_REVIEW_MODEL }}
           prompt: >
             ${{ env.REVIEW_GOAL }}
             Run ONLY stages 1–2 of /docs-team-standards:doc-ticket for
