@@ -78,6 +78,34 @@ describe('fetchFromGithub single file', () => {
     expect(mockGetContent.mock.calls[0][0]).toMatchObject({ ref: 'abc123' });
     expect(mockGetContent.mock.calls[1][0]).toMatchObject({ ref: 'abc123', mediaType: { format: 'raw' } });
   });
+
+  test('throws, and writes nothing, when the raw body is empty but the file has size', async () => {
+    // A mid-stream body read failure can resolve the raw request with an empty
+    // string. Saving that would recreate the silent 0-byte file.
+    mockGetContent.mockResolvedValueOnce({
+      data: { type: 'file', path: 'proto/big.yaml', encoding: 'none', content: '', size: 1503339 },
+    });
+    mockGetContent.mockResolvedValueOnce({ data: '' });
+
+    await expect(
+      fetchFromGithub('redpanda-data', 'cloudv2', 'proto/big.yaml', saveDir, 'big.yaml')
+    ).rejects.toThrow(/Empty response body/);
+
+    expect(fs.existsSync(path.join(saveDir, 'big.yaml'))).toBe(false);
+  });
+
+  test('saves a genuinely empty file (size 0) without a raw fallback', async () => {
+    // The inline empty-file path is unchanged: a 0-byte file is base64 with
+    // empty content and size 0, so it never reaches the raw guard.
+    mockGetContent.mockResolvedValueOnce({
+      data: { type: 'file', path: 'proto/empty.txt', encoding: 'base64', content: '', size: 0 },
+    });
+
+    await fetchFromGithub('redpanda-data', 'cloudv2', 'proto/empty.txt', saveDir, 'empty.txt');
+
+    expect(fs.readFileSync(path.join(saveDir, 'empty.txt'), 'utf8')).toBe('');
+    expect(mockGetContent).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('fetchFromGithub directory', () => {

@@ -38,7 +38,15 @@ async function readFileContent(octokit, params, data) {
     mediaType: { format: 'raw' },
   });
   // With the raw media type, octokit returns the file body as `data`.
-  return typeof raw.data === 'string' ? raw.data : Buffer.from(raw.data).toString();
+  const body = typeof raw.data === 'string' ? raw.data : Buffer.from(raw.data).toString();
+  // A fulfilled raw request does not prove the body downloaded. If the response
+  // body read fails mid-stream, the request layer can resolve with an empty
+  // string. Saving that would recreate the silent 0-byte file this fallback
+  // exists to avoid, so reject an empty body when the metadata reports bytes.
+  if (body.length === 0 && data.size > 0) {
+    throw new Error(`Empty response body for ${params.path} (expected ${data.size} bytes)`);
+  }
+  return body;
 }
 
 /**
