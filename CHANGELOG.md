@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.73.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.72.0...v5.73.0) (2026-12-12)
+
+
+### Features
+
+* add a metrics surface to the overrides audit ([#535](https://github.com/redpanda-data/docs-extensions-and-macros/issues/535)) ([8368b92](https://github.com/redpanda-data/docs-extensions-and-macros/commit/8368b92fc7f2ba4f5f22fdec8c95bd86d1724a6c))
+
 ## [5.72.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.71.0...v5.72.0) (2026-12-12)
 
 
