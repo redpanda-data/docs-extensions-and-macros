@@ -1,4 +1,5 @@
 import argparse
+import copy
 import fnmatch
 import os
 import sys
@@ -349,6 +350,12 @@ def load_overrides(path):
         if labels is not None and not (isinstance(labels, list) and all(
                 isinstance(label, dict) and label.get("name") for label in labels)):
             raise ValueError(f"the labels of {name} must be a list of objects with a name")
+        # The approval deletes text without comparing it, so it must be
+        # the marker the workflow writes, never a bare true.
+        marker = override.get("retirement_pending")
+        if marker is not None and not (isinstance(marker, dict) and isinstance(marker.get("reason"), str)
+                                       and marker["reason"].strip()):
+            raise ValueError(f"the retirement_pending of {name} must be an object with a reason")
     return metrics
 
 
@@ -385,9 +392,10 @@ def apply_overrides(dataset, overrides, keep_requires=frozenset()):
         if entry is None:
             result["stale"].append(name)
             continue
-        # What the tooling says without the override.
-        if isinstance(override.get("description"), str) and \
-                " ".join(override["description"].split()) == " ".join(entry["source_description"].split()):
+        # What the tooling says without the override. Audience paragraphs
+        # are enrichment, so only the text for everyone is compared.
+        shared_text = shared_description(override.get("description"))
+        if shared_text and same_help_text(shared_text, entry["source_description"]):
             redundant(name, "description", "the help string in Redpanda now says the same")
         if "unit" in override and override["unit"] == entry["unit"]:
             redundant(name, "unit", "the tooling gives the same unit")
@@ -402,14 +410,15 @@ def apply_overrides(dataset, overrides, keep_requires=frozenset()):
                 # Paragraphs, some for one audience only.
                 shared, cloud, self_managed = split_audiences(value)
                 if shared:
-                    entry["description"] = "\n\n".join(shared)
+                    entry["description"] = "\n\n".join(metrics_dataset.as_sentence(text) for text in shared)
                     entry["provenance"]["description"] = "override"
                 if cloud:
-                    entry["description_cloud_only"] = cloud
+                    entry["description_cloud_only"] = [metrics_dataset.as_sentence(text) for text in cloud]
                 if self_managed:
-                    entry["description_self_managed_only"] = self_managed
+                    entry["description_self_managed_only"] = [metrics_dataset.as_sentence(text) for text in self_managed]
                 continue
-            entry[field] = value
+            # Reader text ends as a sentence, whoever wrote it.
+            entry[field] = metrics_dataset.as_sentence(value) if field == "description" else value
             entry["provenance"][field] = "override"
         if "labels" not in override:
             continue
@@ -426,7 +435,10 @@ def apply_overrides(dataset, overrides, keep_requires=frozenset()):
             result["disagrees"].append({"name": name, "endpoint": entry["endpoint"], "labels_not_scraped": unknown})
         for label in wanted:
             if label["name"] not in scraped:
-                redundant(name, f"labels[{label['name']}]", "the cluster exports this metric without that label")
+                # A label the writer described is enrichment: the
+                # disagreement stays open for a person, and it is not deleted.
+                if len(label) == 1:
+                    redundant(name, f"labels[{label['name']}]", "the cluster exports this metric without that label")
             elif len(label) == 1:
                 # Only a name: it stood in for the scrape, which now has it.
                 redundant(name, f"labels[{label['name']}]", "the cluster now exports this label")
@@ -452,6 +464,51 @@ def split_audiences(paragraphs):
         else:
             groups[0].append(text)
     return groups
+
+
+def same_help_text(text, help_text):
+    """Whether an override says what the help string says.
+
+    Spaces and tabs inside a line do not count. Nor does one terminal period:
+    a help string takes none, so an override that was sent upstream would
+    otherwise never match. A line break does count, as it does in the
+    overrides audit (normalizeText in tools/overrides-audit/classify.js):
+    wrapped text or text in two paragraphs is not what a one-line help
+    string says, and the audit offers it for upstreaming, so it must not be
+    retired here.
+    """
+    def plain(value):
+        lines = [re.sub(r"[ \t]+", " ", line).strip() for line in str(value).split("\n")]
+        return re.sub(r"(?<!\.)\.$", "", re.sub(r"\n{3,}", "\n\n", "\n".join(lines)).strip())
+    return plain(text) == plain(help_text)
+
+
+def shared_description(description):
+    """The description text for every audience, or an empty string."""
+    if isinstance(description, str):
+        return description
+    if isinstance(description, list):
+        return "\n\n".join(split_audiences(description)[0])
+    return ""
+
+
+def pending_retirements(overrides):
+    """Descriptions a person approved for retirement, as [{name, field, reason}].
+
+    The weekly upstreaming workflow sets retirement_pending when the help
+    string in Redpanda has caught up with an override without matching it
+    word for word. Merging that pull request is the approval, so nothing is
+    compared again here.
+    """
+    pending = []
+    for name in sorted(overrides):
+        marker = overrides[name].get("retirement_pending")
+        if marker is None:
+            continue
+        reason = marker.get("reason") if isinstance(marker, dict) else None
+        pending.append({"name": name, "field": "description",
+                        "reason": "a person approved retiring it" + (f": {reason}" if reason else "")})
+    return pending
 
 
 def release_order(tag):
@@ -482,7 +539,11 @@ def documented_before(dataset_dir, tag):
             continue
         try:
             with open(os.path.join(dataset_dir, file_name), encoding="utf-8") as f:
-                names.update(json.load(f).get("metrics", {}))
+                data = json.load(f)
+            metrics = data.get("metrics") if isinstance(data, dict) else None
+            if not isinstance(metrics, dict):
+                raise ValueError("it has no metrics object")
+            names.update(metrics)
         except (OSError, ValueError):
             logging.warning(f"Could not read {file_name} in {dataset_dir}, so it proves no metric was removed.")
     return names
@@ -499,6 +560,10 @@ def retire_overrides(path, redundant, planned_from=None):
     release does not goes whole, enrichment included, because it has nothing
     to apply to.
 
+    A description goes together with upstream_ref. When the override has
+    retirement_pending, that field and _comment go too. Of a description
+    given as paragraphs, only the ones for every audience are deleted.
+
     planned_from is the metrics object the plan was made from, as JSON with
     sorted keys. The file is read again here, so when a writer changed it
     after the plan was made, nothing is deleted.
@@ -508,6 +573,22 @@ def retire_overrides(path, redundant, planned_from=None):
     metrics = document["metrics"]
     if planned_from is not None and json.dumps(metrics, sort_keys=True) != planned_from:
         raise ValueError("it changed after this run read it, so run again")
+    retire_in(metrics, redundant)
+    # A temp file and a rename, so a failed write never leaves half a file.
+    tmp = f"{path}.tmp-{os.getpid()}"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            # Writers edit this file, so keep their characters as typed.
+            json.dump(document, f, indent=2, ensure_ascii=False)
+            f.write("\n")
+        os.replace(tmp, path)
+    finally:
+        if os.path.exists(tmp):
+            os.remove(tmp)
+
+
+def retire_in(metrics, redundant):
+    """Delete the redundant parts from an overrides metrics object, in place."""
     for item in redundant:
         override = metrics.get(item["name"])
         if override is None:
@@ -525,24 +606,24 @@ def retire_overrides(path, redundant, planned_from=None):
             # covers that gap.
             if not override["labels"]:
                 del override["labels"]
-        else:
-            override.pop(field, None)
-        if field == "description":
+        elif field == "description":
+            audience = [paragraph for paragraph in override["description"]
+                        if str(paragraph).strip().startswith(tuple(prefix for prefix, _ in AUDIENCE_PREFIXES))
+                        ] if isinstance(override.get("description"), list) else []
+            if audience:
+                override["description"] = audience
+            else:
+                override.pop("description", None)
             # The note about where the fix was sent goes with the text it describes.
             override.pop("upstream_ref", None)
+            override.pop("upstream_not_possible", None)
+            if "retirement_pending" in override:
+                override.pop("retirement_pending")
+                override.pop("_comment", None)
+        else:
+            override.pop(field, None)
         if not [key for key in override if key != "_comment"]:
             del metrics[item["name"]]
-    # A temp file and a rename, so a failed write never leaves half a file.
-    tmp = f"{path}.tmp-{os.getpid()}"
-    try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            # Writers edit this file, so keep their characters as typed.
-            json.dump(document, f, indent=2, ensure_ascii=False)
-            f.write("\n")
-        os.replace(tmp, path)
-    finally:
-        if os.path.exists(tmp):
-            os.remove(tmp)
 
 
 def observed_before(dataset_dir, tag):
@@ -563,9 +644,12 @@ def observed_before(dataset_dir, tag):
             continue
         try:
             with open(os.path.join(dataset_dir, file_name), encoding="utf-8") as f:
-                metrics = json.load(f).get("metrics", {})
+                data = json.load(f)
+            metrics = data.get("metrics") if isinstance(data, dict) else None
+            if not isinstance(metrics, dict):
+                raise ValueError("it has no metrics object")
             names.update(name for name, entry in metrics.items() if isinstance(entry, dict) and entry.get("observed"))
-        except (OSError, ValueError, AttributeError):
+        except (OSError, ValueError):
             logging.warning(f"Could not read {file_name} in {dataset_dir}.")
     return names
 
@@ -671,9 +755,9 @@ def parse_args(argv):
                              "that gives the labels of such a metric covers its gap")
     parser.add_argument("--retire-overrides", action="store_true",
                         help="With --overrides and --inventory, delete from that file every part that no longer changes "
-                             "anything: text that now matches Redpanda, labels that stood in for a metric the cluster "
-                             "now exports, and the whole override of a metric that an earlier dataset in --dataset-dir has "
-                             "and the source no longer registers")
+                             "anything: text that now matches Redpanda, text marked retirement_pending, labels that "
+                             "stood in for a metric the cluster now exports, and the whole override of a metric that "
+                             "an earlier dataset in --dataset-dir has and the source no longer registers")
     parser.add_argument("--strict", action="store_true",
                         help="With --inventory, fail (exit 4) and write nothing when the scrape does not match the "
                              "inventory. Without this flag the gaps are reported in metrics-gaps.json and the output is "
@@ -847,6 +931,17 @@ def main(argv=None):
         logging.warning(
             f"The requirement '{requirement_id}' in {args.requirements} matches no metric. "
             "Its metrics were renamed or removed, so the entry needs an update.")
+    # A description a person approved for retirement is taken out of the
+    # overrides here, in memory, so the data never carries text the file is
+    # about to lose. The file itself is rewritten last.
+    pending = pending_retirements(overrides)
+    if pending and args.retire_overrides:
+        overrides = copy.deepcopy(overrides)
+        retire_in(overrides, pending)
+    elif pending:
+        logging.warning(
+            f"{len(pending)} descriptions in {args.overrides} are marked retirement_pending. "
+            "Run with --retire-overrides to delete them.")
     # A requirement limited to some releases may be in the dataset of one
     # release and not another, so a requires override for its metrics stays.
     bounded = {name for name in families["metrics"] for requirement in requirements
@@ -893,11 +988,16 @@ def main(argv=None):
                     "earlier dataset has that metric, so it was not deleted. It may be for a newer release.")
     # The overrides file is rewritten last, once every output is written, so
     # a failed run leaves it as it was.
-    retire_plan = overridden["redundant"] if args.retire_overrides else []
+    retire_plan = (pending + overridden["redundant"]) if args.retire_overrides else []
     if retire_plan:
-        # A label the override wrongly named goes from the file with the
-        # plan, so it is not something a person has to fix.
-        overridden["disagrees"] = []
+        # A label the override only named goes from the file with the plan,
+        # so it is not something a person has to fix. One the writer
+        # described stays, and so does the disagreement.
+        retired = {(item["name"], item["field"]) for item in retire_plan}
+        overridden["disagrees"] = [
+            dict(item, labels_not_scraped=left) for item in overridden["disagrees"]
+            for left in [[label for label in item["labels_not_scraped"] if (item["name"], f"labels[{label}]") not in retired]]
+            if left]
     elif overridden["redundant"]:
         logging.warning(
             f"{len(overridden['redundant'])} parts of {args.overrides} no longer change anything. "
@@ -907,7 +1007,10 @@ def main(argv=None):
         gaps["stale_overrides"] = overridden["stale"]
         gaps["override_disagrees"] = overridden["disagrees"]
         key = "retired_overrides" if args.retire_overrides else "redundant_overrides"
-        gaps[key] = overridden["redundant"]
+        # Listed once: an approved description that also matches is one retirement.
+        approved = {item["name"] for item in pending}
+        gaps[key] = pending + [item for item in overridden["redundant"]
+                               if not (item["field"] == "description" and item["name"] in approved)]
         # A metric the cluster did not export is complete once a writer has
         # given its labels. It stays listed, because nothing has confirmed
         # those labels against a running broker yet.

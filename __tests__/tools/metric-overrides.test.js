@@ -475,6 +475,179 @@ describeIfPython('metric overrides', () => {
     })
   })
 
+  describe('retiring a description a person approved', () => {
+    const PENDING = { reason: 'The help string now covers the same ground.' }
+    const OVERRIDES = {
+      // Differs from the help string, so only the approval retires it.
+      redpanda_cluster_brokers: {
+        _comment: 'Reworded for readers.',
+        description: 'How many brokers the cluster is configured with.',
+        upstream_ref: 'redpanda-data/streaming-enterprise#2',
+        retirement_pending: PENDING,
+        category: 'Cluster metrics'
+      },
+      redpanda_kafka_request_bytes_total: {
+        description: ['Bytes produced and consumed.', 'cloud-only: In Serverless, this counts your traffic only.', 'A second paragraph for everyone.'],
+        retirement_pending: PENDING
+      },
+      // Nothing else in the override: the entry goes.
+      vectorized_raft_leader_for: { description: 'Whether this broker leads the partition.', retirement_pending: PENDING, _comment: 'note' },
+      // No metric of this name in the release. Approved all the same.
+      redpanda_removed_total: { description: 'Gone.', retirement_pending: PENDING },
+      // Control: differs from the help string and nobody approved retiring it.
+      redpanda_new_feature_lag: { _comment: 'Keep me.', description: 'Lag of the new feature.', upstream_ref: 'redpanda-data/streaming-enterprise#3', labels: [] }
+    }
+    const runPending = (extra) => {
+      const result = run(OVERRIDES, extra)
+      return { result, after: JSON.parse(read(path.join(workDir, `run-${counter}`, 'overrides.json'))).metrics }
+    }
+    let result
+    let after
+
+    beforeAll(() => {
+      ({ result, after } = runPending(['--retire-overrides']))
+    })
+
+    it('the schema accepts retirement_pending with a reason, and rejects it without one', () => {
+      const validate = new Ajv({ allErrors: true }).compile(OVERRIDES_SCHEMA)
+      expect(validate({ metrics: OVERRIDES })).toBe(true)
+      expect(validate({ metrics: { redpanda_cluster_brokers: { description: 'Brokers.', retirement_pending: {} } } })).toBe(false)
+      expect(validate({ metrics: { redpanda_cluster_brokers: { description: 'Brokers.', retirement_pending: true } } })).toBe(false)
+    })
+
+    it('deletes description, upstream_ref, _comment and retirement_pending together, without comparing', () => {
+      expect(after.redpanda_cluster_brokers).toEqual({ category: 'Cluster metrics' })
+      expect(after.vectorized_raft_leader_for).toBeUndefined()
+      expect(after.redpanda_removed_total).toBeUndefined()
+    })
+
+    it('keeps the audience paragraphs of a description given as paragraphs', () => {
+      expect(after.redpanda_kafka_request_bytes_total).toEqual({
+        description: ['cloud-only: In Serverless, this counts your traffic only.']
+      })
+    })
+
+    it('control: leaves a description nobody approved, with its notes', () => {
+      expect(after.redpanda_new_feature_lag).toEqual(OVERRIDES.redpanda_new_feature_lag)
+    })
+
+    it('leaves a file that still matches the schema', () => {
+      const validate = new Ajv({ allErrors: true }).compile(OVERRIDES_SCHEMA)
+      expect(validate({ metrics: after })).toBe(true)
+    })
+
+    it('lists each one under retired_overrides with the reason', () => {
+      const retired = result.gaps.retired_overrides.filter((item) => item.field === 'description')
+      expect(retired.map((item) => item.name)).toEqual([
+        'redpanda_cluster_brokers', 'redpanda_kafka_request_bytes_total', 'redpanda_removed_total', 'vectorized_raft_leader_for'
+      ])
+      for (const item of retired) {
+        expect(item.reason).toBe('a person approved retiring it: The help string now covers the same ground.')
+      }
+      expect(result.report.stdout).toMatch(/a person approved retiring it/)
+    })
+
+    it('the data has the help string from Redpanda, and the audience paragraph', () => {
+      const brokers = result.dataset.metrics.redpanda_cluster_brokers
+      expect(brokers.description).toBe('Number of configured brokers in the cluster.')
+      expect(brokers.category).toBe('Cluster metrics')
+      const bytes = result.dataset.metrics.redpanda_kafka_request_bytes_total
+      expect(bytes.description).toBe('Total number of bytes produced per topic.')
+      expect(bytes.description_cloud_only).toEqual(['In Serverless, this counts your traffic only.'])
+    })
+
+    it('control: without --retire-overrides it only reports, and the override still applies', () => {
+      const dry = runPending([])
+      expect(dry.after).toEqual(OVERRIDES)
+      expect(dry.result.gaps.retired_overrides).toEqual([])
+      expect(dry.result.gaps.redundant_overrides.filter((item) => item.field === 'description').map((item) => item.name)).toEqual([
+        'redpanda_cluster_brokers', 'redpanda_kafka_request_bytes_total', 'redpanda_removed_total', 'vectorized_raft_leader_for'
+      ])
+      expect(dry.result.dataset.metrics.redpanda_cluster_brokers.description).toBe('How many brokers the cluster is configured with.')
+      expect(dry.result.log).toMatch(/4 descriptions in .* are marked retirement_pending/)
+    })
+  })
+
+  describe('a description given as paragraphs that now matches Redpanda', () => {
+    const OVERRIDES = {
+      redpanda_cluster_brokers: { description: ['Number of configured brokers in the cluster', 'cloud-only: Cloud sets this for you.'], upstream_ref: 'redpanda-data/streaming-enterprise#4' },
+      // Control: the text for everyone differs, so nothing is redundant.
+      redpanda_kafka_request_bytes_total: { description: ['Bytes produced and consumed.', 'cloud-only: In Serverless, this counts your traffic only.'] },
+      // A help string takes no terminal period, so the period is no difference.
+      vectorized_raft_leader_for: { description: 'Leader.' },
+      // Control: a period elsewhere is a difference.
+      redpanda_new_feature_lag: { description: 'From. source' }
+    }
+
+    it('keeps text that only matches the help string when its paragraphs are run together', () => {
+      // The audit offers this text for upstreaming, so the release run must not retire it.
+      const split = {
+        redpanda_cluster_brokers: { description: ['Number of configured', 'brokers in the cluster'] },
+        vectorized_raft_leader_for: { description: 'Leader\n\n.' }
+      }
+      const result = run(split, ['--retire-overrides'])
+      const after = JSON.parse(read(path.join(workDir, `run-${counter}`, 'overrides.json'))).metrics
+      expect(after.redpanda_cluster_brokers).toEqual(split.redpanda_cluster_brokers)
+      expect(result.gaps.retired_overrides).toEqual([])
+      expect(result.dataset.metrics.redpanda_cluster_brokers.description).toMatch(/Number of configured\.?\n\nbrokers in the cluster/)
+    })
+
+    it('retires the text for everyone and keeps the audience paragraph', () => {
+      const result = run(OVERRIDES, ['--retire-overrides'])
+      const after = JSON.parse(read(path.join(workDir, `run-${counter}`, 'overrides.json'))).metrics
+      expect(after.redpanda_cluster_brokers).toEqual({ description: ['cloud-only: Cloud sets this for you.'] })
+      expect(after.redpanda_kafka_request_bytes_total).toEqual(OVERRIDES.redpanda_kafka_request_bytes_total)
+      expect(after.vectorized_raft_leader_for).toBeUndefined()
+      expect(after.redpanda_new_feature_lag).toEqual(OVERRIDES.redpanda_new_feature_lag)
+      expect(result.gaps.retired_overrides).toEqual([
+        { name: 'redpanda_cluster_brokers', field: 'description', reason: 'the help string in Redpanda now says the same' },
+        { name: 'vectorized_raft_leader_for', field: 'description', reason: 'the help string in Redpanda now says the same' }
+      ])
+    })
+  })
+
+  describe('reader text ends as a sentence', () => {
+    let result
+
+    beforeAll(() => {
+      result = run({
+        redpanda_cluster_brokers: { description: 'How many brokers the cluster has' },
+        redpanda_kafka_request_bytes_total: { description: ['Bytes in and out.', 'For example: produce and fetch', 'cloud-only: Counts your traffic only'] },
+        redpanda_new_feature_lag: { labels: [] },
+        redpanda_other_feature_total: { labels: [] }
+      })
+    })
+
+    it('adds the period to an override that has none', () => {
+      expect(result.dataset.metrics.redpanda_cluster_brokers.description).toBe('How many brokers the cluster has.')
+    })
+
+    it('adds it to each paragraph, and to text for one audience', () => {
+      const entry = result.dataset.metrics.redpanda_kafka_request_bytes_total
+      expect(entry.description).toBe('Bytes in and out.\n\nFor example: produce and fetch.')
+      expect(entry.description_cloud_only).toEqual(['Counts your traffic only.'])
+    })
+
+    it('adds it to a help string, and leaves the help string itself alone', () => {
+      const entry = result.dataset.metrics.redpanda_new_feature_lag
+      expect(entry.description).toBe('From source.')
+      expect(entry.source_description).toBe('From source')
+    })
+
+    it('negative control: an override that only adds the period changes nothing, so it is retired', () => {
+      const retiring = run({ redpanda_cluster_brokers: { description: 'Number of configured brokers in the cluster.' }, redpanda_new_feature_lag: { labels: [] }, redpanda_other_feature_total: { labels: [] } }, ['--retire-overrides'])
+      expect(retiring.gaps.retired_overrides.map((item) => `${item.name}.${item.field}`)).toEqual(['redpanda_cluster_brokers.description'])
+      expect(retiring.dataset.metrics.redpanda_cluster_brokers.description).toBe('Number of configured brokers in the cluster.')
+    })
+  })
+
+  it('deletes the upstream_not_possible marker together with a description it retires', () => {
+    const overrides = { redpanda_cluster_brokers: { description: 'Number of configured brokers in the cluster', upstream_not_possible: 'Help is built at run time.', category: 'Cluster metrics' }, redpanda_new_feature_lag: { labels: [] }, redpanda_other_feature_total: { labels: [] } }
+    run(overrides, ['--retire-overrides'])
+    const after = JSON.parse(read(path.join(workDir, `run-${counter}`, 'overrides.json'))).metrics
+    expect(after.redpanda_cluster_brokers).toEqual({ category: 'Cluster metrics' })
+  })
+
   it('does not count labels as cover for a metric an earlier release\'s cluster exported', () => {
     const dir = fs.mkdtempSync(path.join(workDir, 'scraped-before-'))
     fs.writeFileSync(path.join(dir, 'redpanda-metrics-v0.0.0.json'), JSON.stringify({ metrics: { redpanda_new_feature_lag: { observed: true } } }))
@@ -487,6 +660,37 @@ describeIfPython('metric overrides', () => {
     // Without --dataset-dir, the dataset goes to the output directory, so the
     // earlier releases are read from there.
     expect(run(overrides, ['--output-dir', dir, '--strict']).status).toBe(4)
+  })
+
+  it('keeps a label the writer described when the cluster does not export it, and the disagreement stays open', () => {
+    const overrides = {
+      redpanda_kafka_request_bytes_total: { labels: [{ name: 'wrong_name', description: 'What the writer meant.' }, { name: 'not_a_label' }] },
+      redpanda_new_feature_lag: { labels: [] },
+      redpanda_other_feature_total: { labels: [] }
+    }
+    const result = run(overrides, ['--retire-overrides'])
+    const after = JSON.parse(read(path.join(workDir, `run-${counter}`, 'overrides.json'))).metrics
+    expect(after.redpanda_kafka_request_bytes_total.labels).toEqual([{ name: 'wrong_name', description: 'What the writer meant.' }])
+    expect(result.gaps.override_disagrees).toEqual([{ name: 'redpanda_kafka_request_bytes_total', endpoint: 'public', labels_not_scraped: ['wrong_name'] }])
+  })
+
+  it('refuses a retirement_pending that is not the workflow\'s marker, and changes nothing', () => {
+    const overrides = { redpanda_cluster_brokers: { description: 'Reworded.', retirement_pending: true } }
+    const result = run(overrides, ['--retire-overrides'])
+    const after = JSON.parse(read(path.join(workDir, `run-${counter}`, 'overrides.json'))).metrics
+    expect(result.status).toBe(1)
+    expect(result.log).toMatch(/the retirement_pending of redpanda_cluster_brokers must be an object with a reason/)
+    expect(after).toEqual(overrides)
+  })
+
+  it('takes an earlier dataset as proof only when it has a metrics object', () => {
+    const dir = fs.mkdtempSync(path.join(workDir, 'list-dataset-'))
+    fs.writeFileSync(path.join(dir, 'redpanda-metrics-v0.0.0.json'), JSON.stringify({ metrics: ['redpanda_gone_total'] }))
+    const overrides = { redpanda_gone_total: { category: 'Old' }, redpanda_new_feature_lag: { labels: [] }, redpanda_other_feature_total: { labels: [] } }
+    const result = run(overrides, ['--retire-overrides', '--dataset-dir', dir])
+    const after = JSON.parse(read(path.join(workDir, `run-${counter}`, 'overrides.json'))).metrics
+    expect(after.redpanda_gone_total).toEqual({ category: 'Old' })
+    expect(result.log).toMatch(/Could not read redpanda-metrics-v0\.0\.0\.json/)
   })
 
   it('fails on an overrides file with the wrong shape', () => {
