@@ -1,5 +1,36 @@
 # Changelog
 
+## [5.72.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.71.0...v5.72.0) (2026-12-12)
+
+
+### Features
+
+* add metric overrides that cover a gap and retire themselves ([#534](https://github.com/redpanda-data/docs-extensions-and-macros/issues/534)) ([e1a085a](https://github.com/redpanda-data/docs-extensions-and-macros/commit/e1a085a000eb210fd6c2e41bbb10e68a05c889e0))
+* **bundle-openapi:** add schema-registry and http-proxy surfaces ([#522](https://github.com/redpanda-data/docs-extensions-and-macros/issues/522)) ([12f13ee](https://github.com/redpanda-data/docs-extensions-and-macros/commit/12f13ee386beac9fc30eac06b5a8a49fbefbdab1))
+* check every metrics run against the metrics in source ([#532](https://github.com/redpanda-data/docs-extensions-and-macros/issues/532)) ([1c778c1](https://github.com/redpanda-data/docs-extensions-and-macros/commit/1c778c1a6920396c6b9224ff473346a1eb30df63))
+* **enterprise-features:** report inline license checks as gating changes ([#588](https://github.com/redpanda-data/docs-extensions-and-macros/issues/588)) ([253e0d4](https://github.com/redpanda-data/docs-extensions-and-macros/commit/253e0d41ff254da0b421feab58d653596afb6550))
+* **llms:** advertise an ask endpoint from site.keys.llms-ask-path ([#563](https://github.com/redpanda-data/docs-extensions-and-macros/issues/563)) ([90ce95a](https://github.com/redpanda-data/docs-extensions-and-macros/commit/90ce95a3db879a1b8a29bc6d346030f383fc8bb8))
+* record what a cluster needs before it exports each metric ([#533](https://github.com/redpanda-data/docs-extensions-and-macros/issues/533)) ([0c01471](https://github.com/redpanda-data/docs-extensions-and-macros/commit/0c01471f0398de7bb8245cbeeec3bc003a8b94d0))
+* scrape every metric family a cluster can export ([#531](https://github.com/redpanda-data/docs-extensions-and-macros/issues/531)) ([34b3e68](https://github.com/redpanda-data/docs-extensions-and-macros/commit/34b3e68a70e8549ea2900bd6dcc35e208cb9e717))
+
+
+### Bug fixes
+
+* **algolia-indexer:** delete every stale Doc and Lab record ([#586](https://github.com/redpanda-data/docs-extensions-and-macros/issues/586)) ([fdce2a4](https://github.com/redpanda-data/docs-extensions-and-macros/commit/fdce2a4d352a142e612c2242f400be0c8e48adf2))
+* **check-metadata:** accept a glossterm target written as the term ID ([#594](https://github.com/redpanda-data/docs-extensions-and-macros/issues/594)) ([ac4a6ca](https://github.com/redpanda-data/docs-extensions-and-macros/commit/ac4a6ca6cface0dfae599bc9c9b9082ad7f88d2c))
+* clear glossterm and context-switcher build warnings ([#592](https://github.com/redpanda-data/docs-extensions-and-macros/issues/592)) ([aeef935](https://github.com/redpanda-data/docs-extensions-and-macros/commit/aeef9357853fc8decc01251796738f6de41deb4b))
+* **connect:** use the highest stable Connect release, not GitHub's Latest ([#596](https://github.com/redpanda-data/docs-extensions-and-macros/issues/596)) ([089c993](https://github.com/redpanda-data/docs-extensions-and-macros/commit/089c993175ff6e8d14563aa4df19c74e39a3735c))
+* **fetch:** fetch files larger than 1 MB from GitHub ([#595](https://github.com/redpanda-data/docs-extensions-and-macros/issues/595)) ([db4d6a8](https://github.com/redpanda-data/docs-extensions-and-macros/commit/db4d6a8b8377855251b236f04a65fe83ed2fd791))
+* **lint-screenshots:** read named alt, block only on what the PR changed, spare baselines ([#542](https://github.com/redpanda-data/docs-extensions-and-macros/issues/542)) ([37dc257](https://github.com/redpanda-data/docs-extensions-and-macros/commit/37dc25718acb7b0cce6cd5be9e60834241eecac7))
+* **rpcn:** skip regenerating a Connect version that is already documented ([#574](https://github.com/redpanda-data/docs-extensions-and-macros/issues/574)) ([de701e3](https://github.com/redpanda-data/docs-extensions-and-macros/commit/de701e365041702fa0778d2086f069ded65cd387))
+* **rpcn:** write Connect's int64 defaults exactly ([#548](https://github.com/redpanda-data/docs-extensions-and-macros/issues/548)) ([6444a4c](https://github.com/redpanda-data/docs-extensions-and-macros/commit/6444a4caf13fc24304db99fc978a95b2463394ec))
+* **rpk-docs:** tag manifest examples as yaml or json ([#579](https://github.com/redpanda-data/docs-extensions-and-macros/issues/579)) ([2814a76](https://github.com/redpanda-data/docs-extensions-and-macros/commit/2814a765d897ac97c8dd553840b7fb03d8d6a0ec))
+
+
+### Reusable workflows and CI
+
+* drop the unused Slack review listener ([#589](https://github.com/redpanda-data/docs-extensions-and-macros/issues/589)) ([69d3c0c](https://github.com/redpanda-data/docs-extensions-and-macros/commit/69d3c0cc11108b9a05f4b740795cae83f5ee534c))
+
 ## [5.71.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.70.0...v5.71.0) (2026-12-09)
 
 
