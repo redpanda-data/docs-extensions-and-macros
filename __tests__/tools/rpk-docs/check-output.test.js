@@ -1,6 +1,7 @@
 'use strict'
 
 const { checkDescription, checkTree, reportLines } = require('../../../tools/rpk-docs/check-output')
+const { formatDescription, ensurePeriod } = require('../../../tools/rpk-docs/generate-rpk-docs')
 
 const invariants = (violations) => violations.map(v => v.invariant)
 
@@ -67,7 +68,8 @@ describe('checkDescription: ordinary output passes', () => {
     ['flag alternatives', 'Use --wait/-w', 'Use `--wait`/`-w`.'],
     ['e.g. rewrite', 'A filter, e.g. foo', 'A filter, for example, foo.'],
     ['product capitalization', 'when redpanda starts', 'when Redpanda starts.'],
-    ['typographic apostrophe', "the trace's start", "the trace's start."]
+    ['typographic apostrophe', "the trace's start", "the trace's start."],
+    ['possessive after a span', "next to rpk topic's output", "next to ``rpk topic``'s output."]
   ])('%s', (_, source, output) => {
     expect(checkDescription(source, output)).toEqual([])
   })
@@ -89,6 +91,64 @@ describe('checkDescription: ordinary output passes', () => {
   })
 })
 
+describe('generator output for valid help text (docs#2322 findings)', () => {
+  const generate = (source, textTransformations) => ensurePeriod(formatDescription(source, textTransformations))
+
+  test('a quoted flag with a value loses its quotes and becomes one span', () => {
+    const source = 'Use\n\'--update-default=false\' to keep the cluster defaults.'
+    const output = generate(source)
+    expect(output).toContain('`--update-default=false` to keep')
+    expect(checkDescription(source, output)).toEqual([])
+  })
+
+  test('a relative path under a dot folder is code, so a table cell keeps it', () => {
+    const source = 'Its skills go in these folders:\n\n  Claude Code   .claude/skills\n  Codex         .agents/skills\n\nThe manifest is .redpanda/skills.yaml.'
+    const output = generate(source)
+    expect(output).toContain('`.claude/skills`')
+    expect(output).toContain('`.redpanda/skills.yaml`.')
+    expect(checkDescription(source, output)).toEqual([])
+  })
+
+  test('a path already in a span or under ~/ is not wrapped again', () => {
+    const output = generate('Edit ~/.claude/skills or `.agents/skills`.')
+    expect(output).toContain('`~/.claude/skills`')
+    expect(output).not.toContain('``')
+  })
+
+  test('a dot-folder path after a quote, < or = is left alone', () => {
+    const source = 'Write to ".claude/skills" or \'.agents/skills\' or <.foo/bar>, or set path=.rpk/z'
+    const output = generate(source)
+    expect(output).toContain(source)
+    expect(checkDescription(source, output)).toEqual([])
+  })
+
+  test('replacement rules count as applied in an indented list item', () => {
+    const textTransformations = { replacements: [{ pattern: '\\bADP\\b', replacement: 'Agentic Data Plane', flags: 'g' }] }
+    const source = 'Both modes:\n\n  - managed: the helper prints\n    the stored ADP API key.\n  - passthrough: ADP is not used.'
+    const output = generate(source, textTransformations)
+    expect(output).toContain('Agentic Data Plane API key')
+    expect(checkDescription(source, output, { textTransformations })).toEqual([])
+  })
+
+  test('replacement rules still skip a YAML list inside a code chunk', () => {
+    const textTransformations = { replacements: [{ pattern: '\\bADP\\b', replacement: 'Agentic Data Plane', flags: 'g' }] }
+    const source = 'The file looks like this:\n\n  skills:\n    - name: ADP'
+    const output = generate(source, textTransformations)
+    expect(output).toContain('- name: ADP')
+    expect(checkDescription(source, output, { textTransformations })).toEqual([])
+  })
+
+  test.each([
+    ['a blank line inside a literal block', 'Example:\n\n  skills:\n\n    - name: ADP'],
+    ['a YAML block that starts with a bullet', 'Example:\n\n  - name: ADP\n  - name: ADP']
+  ])('replacement rules still skip %s', (_, source) => {
+    const textTransformations = { replacements: [{ pattern: '\\bADP\\b', replacement: 'Agentic Data Plane', flags: 'g' }] }
+    const output = generate(source, textTransformations)
+    expect(output).toContain('- name: ADP')
+    expect(checkDescription(source, output, { textTransformations })).toEqual([])
+  })
+})
+
 describe('checkDescription: other span breakage', () => {
   test('a span joined to the word before it', () => {
     expect(invariants(checkDescription('display_name="prod"', 'display_name=`prod`.'))).toEqual(['whole-token-spans'])
@@ -97,6 +157,15 @@ describe('checkDescription: other span breakage', () => {
   test('a span Asciidoctor cannot render prints its backticks', () => {
     const found = checkDescription('name:"web"', 'name:`web`.')
     expect(found).toEqual([{ invariant: 'whole-token-spans', reason: 'unrendered code span: "name:`web`."' }])
+  })
+
+  test("a constrained span before 's still fails, because it does not render", () => {
+    const found = checkDescription("next to rpk topic's output", "next to `rpk topic`'s output.")
+    expect(invariants(found)).toEqual(['whole-token-spans'])
+  })
+
+  test("a span followed by 's and more of the word still fails", () => {
+    expect(invariants(checkDescription("rpk topic'sx output", "``rpk topic``'sx output."))).toEqual(['whole-token-spans'])
   })
 
   test('text added to the output', () => {

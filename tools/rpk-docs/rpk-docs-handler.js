@@ -397,6 +397,17 @@ function ensureGoAvailable (sourcePath, log = console.log) {
   )
 }
 
+// How long a `go run` of rpk or of the source-string locator may take. On a
+// machine with an empty module cache, such as a CI runner, Go downloads every
+// dependency before it compiles, which alone can take more than two minutes.
+const GO_RUN_TIMEOUT_MS = 15 * 60 * 1000
+
+// spawnSync reports a timeout as error.code ETIMEDOUT, with a null status.
+const timedOut = (result) => Boolean(result.error && result.error.code === 'ETIMEDOUT')
+
+// Go's module download progress is not part of an error.
+const withoutDownloadLines = (stderr) => String(stderr || '').split('\n').filter((l) => !/^go: downloading /.test(l)).join('\n').trim()
+
 /**
  * Fetch rpk tree by running from Go source code
  * Useful for pre-releases before Docker images are published
@@ -432,12 +443,22 @@ function fetchRpkTreeFromSource(sourcePath, log = console.log) {
   const result = spawnSync('go', ['run', 'cmd/rpk/main.go', '--print-tree'], {
     cwd: sourcePath,
     encoding: 'utf8',
-    timeout: 120000, // 2 minutes (includes build time)
+    timeout: GO_RUN_TIMEOUT_MS, // includes the module download and the build
     maxBuffer: 50 * 1024 * 1024
   })
 
+  if (timedOut(result)) {
+    throw new Error(
+      `Building and running rpk from source did not finish within ${GO_RUN_TIMEOUT_MS / 60000} minutes, so it was stopped.\n` +
+      'On a machine with an empty Go module cache most of that time is the dependency download. ' +
+      'Run "go mod download" in the source directory first, or check the network.'
+    )
+  }
+  if (result.error) {
+    throw new Error(`Failed to build/run rpk from source: ${result.error.message}`)
+  }
   if (result.status !== 0) {
-    const stderr = result.stderr || ''
+    const stderr = withoutDownloadLines(result.stderr)
     if (stderr.includes('unknown flag')) {
       throw new Error(
         `rpk source does not support --print-tree flag.\n` +
@@ -495,9 +516,12 @@ function locateRpkSourceStrings (sourcePath, log = console.log) {
   const result = spawnSync('go', ['run', '.', '--repo', path.resolve(sourcePath)], {
     cwd: analyzerDir,
     encoding: 'utf8',
-    timeout: 120000,
+    timeout: GO_RUN_TIMEOUT_MS,
     maxBuffer: 50 * 1024 * 1024
   })
+  if (timedOut(result)) {
+    throw new Error(`The rpk source-string locator did not finish within ${GO_RUN_TIMEOUT_MS / 60000} minutes, so it was stopped.`)
+  }
   if (result.error) {
     throw new Error(`Failed to run the rpk source-string locator: ${result.error.message}`)
   }
@@ -2421,6 +2445,7 @@ async function handleRpkDocsGeneration(options = {}) {
     fromSource, // Path to local rpk Go source directory
     fromJson, // Path to existing versioned JSON file to regenerate from
     plugin, // Refresh a single plugin's subtree (requires fromJson)
+    resaveSnapshot = false, // With fromJson: rewrite the snapshot's merged tree when overrides changed it
     pluginVersion, // Version to pin for the plugin install (defaults to latest)
     pluginPins = {}, // Per-plugin version pins for full generation (pre-GA plugins)
     rpkBin, // Existing rpk binary to use for the plugin refresh
@@ -2687,6 +2712,29 @@ async function handleRpkDocsGeneration(options = {}) {
         jsonData.plugin_flag_sources = refreshFlagSources
         jsonData.generated_at = new Date().toISOString()
         saveVersionedJson(jsonData, rpkVersion, dataDir)
+      }
+
+      // An overrides-only re-render changes no command, so the plugin branch
+      // above never runs and the snapshot's merged `tree` keeps the old
+      // override text. Everything that reads the snapshot (the published
+      // attachment, the docs MCP server) then serves stale descriptions.
+      // Rewrite only `tree`, in place, and only when it differs.
+      if (resaveSnapshot && !plugin) {
+        if (!jsonData.raw_tree) {
+          console.log('Snapshot has no raw_tree: leaving its tree as is')
+        } else {
+          const enhancedTree = overridesData
+            ? applyOverridesToTree(tree, resolveReferences(overridesData, overridesData), '')
+            : tree
+          if (JSON.stringify(enhancedTree) === JSON.stringify(jsonData.tree)) {
+            console.log('Snapshot tree unchanged')
+          } else {
+            jsonData.tree = enhancedTree
+            jsonData.generated_at = new Date().toISOString()
+            fs.writeFileSync(jsonPath, JSON.stringify(jsonData, null, 2), 'utf8')
+            console.log(`Rewrote the snapshot tree in ${jsonPath}`)
+          }
+        }
       }
 
       // Generate AsciiDoc documentation
