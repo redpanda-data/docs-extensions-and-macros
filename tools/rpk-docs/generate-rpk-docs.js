@@ -766,6 +766,16 @@ function isListItemContinuation(lines, i) {
 // prompt only where this conversion would have dropped one.
 const SHELL_PROMPT = /^\$\s+/
 
+// An unindented sample after a lead-in ending in "Example:": two or more
+// short lines with no sentence punctuation. check-output.js uses the same
+// test, so it accepts unindented lines in a code block only where the
+// code-block conversion would have put them there.
+const EXAMPLE_LEAD_IN = /\bExample:\s*$/
+function isUnindentedExampleRun(lead, run) {
+  return Boolean(lead) && EXAMPLE_LEAD_IN.test(lead) && run.length >= 2 &&
+    run.every(l => l.length <= 40 && !/[.!?:;,]\s*$/.test(l) && !/^[A-Z][a-z]/.test(l))
+}
+
 /**
  * Whether an indented block is paragraphs of prose rather than a sample:
  * every blank-separated chunk starts with a capitalized word, ends with a
@@ -858,11 +868,11 @@ function convertIndentedCodeBlocksToAsciiDoc(text, codeBlockStore = []) {
     // line and get a closing period.
     if (/^\S/.test(line) && result.length > 0 && result[result.length - 1].trim() === '') {
       const lead = [...result].reverse().find(l => l.trim() !== '')
-      if (lead && /\bExample:\s*$/.test(lead)) {
+      if (lead && EXAMPLE_LEAD_IN.test(lead)) {
         let j = i
         while (j < lines.length && lines[j].trim() !== '') j++
         const run = lines.slice(i, j)
-        if (run.length >= 2 && run.every(l => l.length <= 40 && !/[.!?:;,]\s*$/.test(l) && !/^[A-Z][a-z]/.test(l))) {
+        if (isUnindentedExampleRun(lead, run)) {
           const placeholder = `__EARLY_CODE_BLOCK_${codeBlockStore.length}__`
           codeBlockStore.push(`\n[,text]\n----\n${run.map(l => l.trimEnd()).join('\n')}\n----\n`)
           result.push(placeholder)
@@ -4046,5 +4056,8 @@ module.exports = {
   applyTextTransformationsToExamples,
   registerKnownCommandPaths,
   observeTextTransformationRules,
-  SHELL_PROMPT
+  SHELL_PROMPT,
+  isUnderlinedOutputTitle,
+  isUnindentedExampleRun,
+  VALID_CONTENT_POSITIONS
 }

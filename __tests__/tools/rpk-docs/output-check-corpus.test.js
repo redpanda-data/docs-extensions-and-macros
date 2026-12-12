@@ -42,9 +42,13 @@ describe('rpk-docs output check on the real corpus', () => {
 
   test('covers every description, section, examples block, summary, and flag', () => {
     expect(result.checked).toBeGreaterThan(3000)
-    const scopes = new Set(result.violations.map(v => v.scope))
-    expect(scopes.has('examples')).toBe(true)
-    expect([...scopes].some(s => s.startsWith('section '))).toBe(true)
+    // Counted from the texts checked, not from the violations, so a fix
+    // that clears every violation of one kind does not fail this.
+    expect(result.scopes.description).toBeGreaterThan(500)
+    expect(result.scopes.summary).toBe(result.scopes.description)
+    expect(result.scopes.section).toBeGreaterThan(40)
+    expect(result.scopes.examples).toBeGreaterThan(80)
+    expect(result.scopes.flag).toBeGreaterThan(2000)
   })
 
   test('renders every generated page', () => {

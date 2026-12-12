@@ -24,9 +24,12 @@
  * - code-preserved: every line of a rendered code block is a source line,
  *   unchanged apart from indentation, a dropped "$ " prompt where the
  *   generator's own prompt expression matched, and a " \" continuation
- *   where the next line is a flag. A source line that was prose (not
- *   indented) never lands in a code block.
- * - whole-token-spans: every inline code span covers a whole token.
+ *   where the next line is a flag. A source line that was prose never
+ *   lands in a code block: a line that is not indented (sample output the
+ *   generator keeps as a block by design aside), or an indented list item
+ *   and the wrapped lines that continue it.
+ * - whole-token-spans: every inline code span covers a whole token. A
+ *   possessive 's after a span ends the token.
  * - block-language: a [,yaml] block parses as YAML, a [,json] block as JSON,
  *   and the first line of a [,bash] block is a command or a "$ " prompt.
  * - cell-shape: a summary has no list markers and does not end in ":", a
@@ -71,6 +74,10 @@ const {
   shouldExcludeCommand,
   registerKnownCommandPaths,
   isListItemContinuation,
+  isUnderlinedOutputTitle,
+  isUnindentedExampleRun,
+  findSourceSectionKey,
+  VALID_CONTENT_POSITIONS,
   decodeHtmlEntities,
   flagDefaultToShow,
   loadTemplate,
@@ -323,6 +330,45 @@ function codeLineForms(sourceLine) {
 }
 
 /**
+ * Indexes of the indented source lines that are list prose, not code: a
+ * list item ("  - managed: the helper prints") and the wrapped lines that
+ * continue it ("    the stored ADP API key."). convertMarkdownLists turns
+ * them into a list, so they get every replacement rule and never belong in
+ * a code block. A line inside a code chunk stays code, even when it starts
+ * with a bullet (a YAML list under "skills:"), and so does a YAML block
+ * that starts with a bullet ("  - name: x" and a second YAML line).
+ * @param {string[]} lines - Source lines
+ * @returns {Set<number>}
+ */
+function listProseLines(lines) {
+  const indented = (line) => /^[ ]{2,}\S/.test(line)
+  const yamlStart = (line, next) =>
+    (/^[ ]{2,}-\s+\w+:(?:\s*$|\s+\S{1,20}\s*$)/.test(line) || /^[ ]{2,}\w+:\s*$/.test(line)) &&
+    !/^[ ]{2,}-\s+\w+:\s+\w+\s+\w+\s+\w+/.test(line) &&
+    next !== undefined && /^[ ]{2,}/.test(next) && /^[ ]*-?\s*(?:\w+:|\[)|^[ ]{4,}\S/.test(next)
+  const prose = new Set()
+  // convertIndentedCodeBlocksToAsciiDoc keeps a blank line in a literal or
+  // YAML block when the next line is indented, but ends a command example
+  // there.
+  let inCode = false
+  let inCommand = false
+  lines.forEach((line, i) => {
+    if (!indented(line)) {
+      if (!(inCode && !inCommand && line.trim() === '' && i + 1 < lines.length && indented(lines[i + 1]))) inCode = false
+      return
+    }
+    if (!inCode && !yamlStart(line, lines[i + 1]) &&
+      (/^\s*(?:[-*]|\d+[.)])\s+/.test(line) || isListItemContinuation(lines, i))) {
+      prose.add(i)
+      return
+    }
+    if (!inCode) inCommand = /^[ ]{2,}(--|rpk\s|\$\s)/.test(line)
+    inCode = true
+  })
+  return prose
+}
+
+/**
  * Match every line of the output's code blocks to a source line. Returns
  * the violations and the indexes of the source lines the blocks consumed,
  * which the prose comparison then leaves out.
@@ -340,6 +386,24 @@ function checkCodeBlocks(sourceLines, blocks, options) {
     }
     return false
   }
+  // Unindented sample output the generator keeps as a block by design: an
+  // underlined all-caps title over a column header row, with its rows, and
+  // a run of short lines after a lead-in ending in "Example:". Both use
+  // the generator's own tests.
+  const inSampleRun = (i) => {
+    let start = i
+    while (start > 0 && sourceLines[start - 1].trim() !== '') start--
+    for (let p = start; p <= i; p++) {
+      if (isUnderlinedOutputTitle(sourceLines, p)) return true
+    }
+    if (start === 0) return false
+    let end = i
+    while (end + 1 < sourceLines.length && sourceLines[end + 1].trim() !== '') end++
+    const lead = sourceLines.slice(0, start).reverse().find(l => l.trim() !== '')
+    return /^\S/.test(sourceLines[start]) && isUnindentedExampleRun(lead, sourceLines.slice(start, end + 1))
+  }
+  // An indented list item is prose, like a line that is not indented.
+  const listProse = options.examples ? new Set() : listProseLines(sourceLines)
   const find = (line) => {
     const want = line.replace(/\s*\\$/, '').trim()
     if (!want) return -1
@@ -363,8 +427,10 @@ function checkCodeBlocks(sourceLines, blocks, options) {
       }
       consumed.add(i)
       cursor = i + 1
-      if (!options.examples && !indented(i) && !inPromptRun(i) && !/^`rpk .+`$/.test(sourceLines[i].trim())) {
+      if (!options.examples && !indented(i) && !inPromptRun(i) && !inSampleRun(i) && !/^`rpk .+`$/.test(sourceLines[i].trim())) {
         violations.push({ invariant: 'code-preserved', reason: `prose line moved into a code block: "${sourceLines[i].trim()}"` })
+      } else if (listProse.has(i)) {
+        violations.push({ invariant: 'code-preserved', reason: `list item moved into a code block: "${sourceLines[i].trim()}"` })
       }
       // A continuation the generator added joins a command to its next flag
       // line. On anything else it turns prose or a second command into
@@ -654,7 +720,7 @@ function checkFlagRows(table, expected) {
  * makes, and check each one.
  * @param {Object} tree - Command tree (a snapshot's raw_tree)
  * @param {Object} [overrides] - Parsed rpk-overrides.json
- * @returns {{checked: number, violations: Array, excepted: Array, unusedExceptions: Array, unusedRules: Array}}
+ * @returns {{checked: number, scopes: Object<string, number>, violations: Array, excepted: Array, unusedExceptions: Array, unusedRules: Array}}
  */
 function checkTree(tree, overrides) {
   const resolved = overrides ? resolveReferences(overrides, overrides) : null
@@ -686,6 +752,9 @@ function checkTree(tree, overrides) {
     const merged = mergeCommandOverrides(command, resolved, commandPath)
     const descriptionIsOverride = Boolean(override.description || override.appendToDescription)
     const { mainDescription, sections } = parseDescriptionSections(merged.description || '')
+    // A description override with no sections of its own keeps the help
+    // text's sections (mergeCommandOverrides), so those are raw help.
+    const helpSections = parseDescriptionSections(command.description || '').sections
     const formatOptions = { tableHeaders: override.tableHeaders }
 
     add({ command: commandPath, scope: 'description', source: mainDescription, sourceIsAsciiDoc: descriptionIsOverride },
@@ -696,14 +765,19 @@ function checkTree(tree, overrides) {
     // Sections an override content item replaces or drops are not rendered
     // from the help text, so there is nothing of theirs to check.
     const contentItems = Array.isArray(merged.content) ? merged.content : []
+    // generateRpkDocs matches an item id to a section name with
+    // findSourceSectionKey (case, spaces, and hyphens aside), and a
+    // positioned item takes the place of the section it names. The
+    // examples field counts as an EXAMPLES section there.
     const replaced = new Set(contentItems
-      .filter(c => c.type === 'section' && c.id && (c.exclude === true || c.content !== undefined))
-      .map(c => c.id.toUpperCase()))
+      .filter(c => c.type === 'section' && c.id && (c.exclude === true || VALID_CONTENT_POSITIONS.has(c.position) || c.content !== undefined))
+      .map(c => findSourceSectionKey({ EXAMPLES: '', ...sections }, c.id))
+      .filter(Boolean))
     const examplesOverridden = contentItems.some(c => c.id === 'examples' || c.type === 'examples' || c.type === 'example')
 
     for (const [name, body] of Object.entries(sections)) {
-      if (name === 'EXAMPLES' || replaced.has(name.toUpperCase())) continue
-      add({ command: commandPath, scope: `section ${name}`, source: body, sourceIsAsciiDoc: descriptionIsOverride },
+      if (name === 'EXAMPLES' || replaced.has(name)) continue
+      add({ command: commandPath, scope: `section ${name}`, source: body, sourceIsAsciiDoc: descriptionIsOverride && helpSections[name] !== body },
         safe(tt => formatDescription(body, tt)))
     }
 
@@ -819,7 +893,15 @@ function checkTree(tree, overrides) {
     }
   })
 
-  return { checked: items.length, violations, excepted, unusedExceptions, unusedRules }
+  // How many texts of each kind were checked ("section" counts every
+  // ALL-CAPS section), so coverage does not have to be read off violations.
+  const scopes = {}
+  for (const item of items) {
+    const kind = item.scope.startsWith('section ') ? 'section' : item.scope
+    scopes[kind] = (scopes[kind] || 0) + 1
+  }
+
+  return { checked: items.length, scopes, violations, excepted, unusedExceptions, unusedRules }
 }
 
 /**
@@ -1078,6 +1160,7 @@ module.exports = {
   checkDescription,
   checkBlockLanguages,
   checkCellShape,
+  checkFlagRows,
   checkTree,
   checkPage,
   checkPages,
