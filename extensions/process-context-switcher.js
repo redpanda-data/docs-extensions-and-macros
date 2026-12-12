@@ -114,8 +114,9 @@ module.exports.register = function ({ config }) {
     const module = page.src.module || 'ROOT';
     const relativePath = page.src.relative;
 
-    // Format: version@component:module:relative-path
-    return `${version}@${component}:${module}:${relativePath}`;
+    // Format: version@component:module:relative-path. Antora writes the
+    // version of an unversioned component as "_".
+    return `${version || '_'}@${component}:${module}:${relativePath}`;
   }
 
   /**
@@ -130,8 +131,8 @@ module.exports.register = function ({ config }) {
       throw new Error('Resource ID must be a non-empty string');
     }
 
-    if (!currentPage || !currentPage.src || !currentPage.src.version) {
-      throw new Error('Current page must have a valid src.version property');
+    if (!currentPage || !currentPage.src) {
+      throw new Error('Current page must have a src property');
     }
 
     // Trim whitespace and remove any dangerous characters
@@ -140,9 +141,9 @@ module.exports.register = function ({ config }) {
       throw new Error('Resource ID cannot be empty or whitespace-only');
     }
 
-    // Validate basic resource ID format (component:module:path or version@component:module:path)
-    if (!/^([^@]+@)?[^:]+:[^:]+:.+$/.test(sanitizedResourceId)) {
-      throw new Error(`Invalid resource ID format: '${sanitizedResourceId}'. Expected format: [version@]component:module:path`);
+    // Validate basic resource ID format (module:path, component:module:path or version@component:module:path)
+    if (!/^([^@]+@)?([^:]+:){1,2}[^:]+$/.test(sanitizedResourceId)) {
+      throw new Error(`Invalid resource ID format: '${sanitizedResourceId}'. Expected format: [version@][component:]module:path`);
     }
 
     // If the resource ID already contains a version (has @), return as-is
@@ -150,8 +151,15 @@ module.exports.register = function ({ config }) {
       return sanitizedResourceId;
     }
 
-    // Add the current page's version to the resource ID
+    // An ID with no component (module:path) is in the current page's own
+    // component, and a page in an unversioned component has an empty version.
+    // Antora resolves both from the current page, so leave the ID as written.
     const currentVersion = currentPage.src.version;
+    if (!currentVersion || sanitizedResourceId.split(':').length < 3) {
+      return sanitizedResourceId;
+    }
+
+    // Add the current page's version to the resource ID
     return `${currentVersion}@${sanitizedResourceId}`;
   }
 
