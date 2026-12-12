@@ -14,8 +14,8 @@
  *    one). No internal placeholder (__INLINE_CODE_n__ and friends) survives.
  * 2. whole-token-spans: every inline code span covers a whole token. Before
  *    a span: the start, whitespace, or an opening bracket or quote. After it:
- *    the end, whitespace, or punctuation that is not followed by more of the
- *    same token (`--a`.b and `topic`:`oncall` fail).
+ *    the end, whitespace, a possessive 's, or punctuation that is not
+ *    followed by more of the same token (`--a`.b and `topic`:`oncall` fail).
  *
  * Both run on the HTML Asciidoctor produces, because that is what readers
  * see: a span can look fine in the AsciiDoc and still render broken.
@@ -41,6 +41,7 @@ const {
   flattenCommands,
   shouldExcludeCommand,
   registerKnownCommandPaths,
+  isListItemContinuation,
   decodeHtmlEntities
 } = require('./generate-rpk-docs')
 
@@ -99,6 +100,11 @@ function applySourceRewrites(text, textTransformations) {
   // (rpai -> rpk ai, Note: -> NOTE:, [X] -> <X>), so the expected text has
   // them applied. Indented lines become code blocks, which only applyToCode
   // rules touch, the same split applyTextTransformationsToExamples makes.
+  // An indented list item, and the wrapped lines that continue it, is prose
+  // that convertMarkdownLists turns into a list, so every rule applies
+  // ("  - managed: ... prints\n    the stored ADP API key", rpk ai run
+  // claude). A line inside a code chunk stays code, even when it starts
+  // with a bullet (a YAML list under "skills:").
   const rules = textTransformations?.replacements || []
   const applyRules = (line, codeOnly) => rules.reduce((out, rule) => {
     if (codeOnly && !rule.applyToCode) return out
@@ -108,8 +114,31 @@ function applySourceRewrites(text, textTransformations) {
       return out // formatDescription warns about and skips invalid patterns
     }
   }, line)
+  // convertIndentedCodeBlocksToAsciiDoc keeps a blank line in a literal or
+  // YAML block when the next line is indented, but ends a command example
+  // there. A YAML block can start with a bullet ("  - name: x" and a second
+  // YAML line), and is code all the same.
+  const indented = (line) => /^[ ]{2,}\S/.test(line)
+  const yamlStart = (line, next) =>
+    (/^[ ]{2,}-\s+\w+:(?:\s*$|\s+\S{1,20}\s*$)/.test(line) || /^[ ]{2,}\w+:\s*$/.test(line)) &&
+    !/^[ ]{2,}-\s+\w+:\s+\w+\s+\w+\s+\w+/.test(line) &&
+    next !== undefined && /^[ ]{2,}/.test(next) && /^[ ]*-?\s*(?:\w+:|\[)|^[ ]{4,}\S/.test(next)
   const codeLines = []
-  const masked = text.replace(/^[ ]{2,}\S.*$/gm, line => `\u0003${codeLines.push(line) - 1}\u0003`)
+  const lines = text.split('\n')
+  let inCode = false
+  let inCommand = false
+  const masked = lines.map((line, i) => {
+    if (!indented(line)) {
+      if (!(inCode && !inCommand && line.trim() === '' && i + 1 < lines.length && indented(lines[i + 1]))) inCode = false
+      return line
+    }
+    const listProse = !inCode && !yamlStart(line, lines[i + 1]) &&
+      (/^\s*(?:[-*]|\d+[.)])\s+/.test(line) || isListItemContinuation(lines, i))
+    if (listProse) return line
+    if (!inCode) inCommand = /^[ ]{2,}(--|rpk\s|\$\s)/.test(line)
+    inCode = true
+    return `\u0003${codeLines.push(line) - 1}\u0003`
+  }).join('\n')
   const out = applyRules(masked, false).replace(/\u0003(\d+)\u0003/g, (_, n) => applyRules(codeLines[n], true))
 
   return decodeHtmlEntities(out)
@@ -141,7 +170,8 @@ function normalizeWords(text) {
     // List markers, which render as list items: convertMarkdownLists
     // (- item -> * item), convertNumberedListsToAsciiDoc (1. item -> . item),
     // convertBulletedDefinitionListsToAsciiDoc, and override rule "1) -> . ".
-    .replace(/^[ \t]*(?:[-*\u2022]|\d+[.)]|\.)[ \t]+/gm, '')
+    // Nested items (** and ***) are list markers too.
+    .replace(/^[ \t]*(?:-|\*{1,5}|\u2022|\d+[.)]|\.)[ \t]+/gm, '')
     // Admonition labels (override rules turn Note: into NOTE:, which renders
     // as an icon cell that renderedText drops).
     .replace(/(^|\n)[ \t]*(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION):[ \t]+/g, '$1')
@@ -239,6 +269,9 @@ function checkDescription(sourceText, generatedAdoc, options = {}) {
       }
     } else if (text[i] === CODE_CLOSE) {
       if (SEPARATORS.has(text[i + 1]) && text[i + 2] === CODE_OPEN) continue
+      // A possessive ends the token: `rpk ai`'s credentials file. The
+      // generator writes it as an unconstrained span, which renders whole.
+      if (["'", '\u2019'].includes(text[i + 1]) && text[i + 2] === 's' && !/\w/.test(text[i + 3] || '')) continue
       let j = i + 1
       while (j < text.length && CLOSERS.has(text[j])) j++
       if (j < text.length && !/\s/.test(text[j])) {
