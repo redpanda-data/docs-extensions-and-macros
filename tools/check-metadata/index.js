@@ -41,7 +41,7 @@ const { loadTaxonomyFrom } = require('../../extension-utils/taxonomy')
 const { checkPageMetadata, isSolutionPage, CATEGORY_ATTRIBUTE, TOPIC_TYPE_ATTRIBUTE, SOLUTION_FACETS } = require('../../extension-utils/metadata-check')
 const { buildMatcher, suggestForPage, pageParts, DEFAULT_MIN_SCORE, DEFAULT_LIMIT } = require('../../extension-utils/metadata-suggest')
 const { loadTerminology, pageCandidates, aggregateCandidates } = require('../../extension-utils/metadata-candidates')
-const { loadTermsFromDir, termsFromJson, indexTerms, labelKey, PUBLIC_URL: TERMS_URL } = require('../../extension-utils/glossary-terms')
+const { loadTermsFromDir, termsFromJson, indexTerms, labelKey, termIdKey, PUBLIC_URL: TERMS_URL } = require('../../extension-utils/glossary-terms')
 
 const CHECKED_ATTRIBUTES = new Set([CATEGORY_ATTRIBUTE, TOPIC_TYPE_ATTRIBUTE, 'page-layout', ...Object.keys(SOLUTION_FACETS)])
 const LEGACY_CATEGORIES_PATH = 'shared/modules/ROOT/partials/valid-categories.yml'
@@ -271,7 +271,7 @@ function checkGlossaryTerms ({ root, files, index, strict = false }) {
         }
         const target = (named.term || m[1]).trim()
         const definition = named.definition || positional[0] || ''
-        if (definition || target.includes('{') || index.has(labelKey(target))) continue
+        if (definition || target.includes('{') || index.has(labelKey(target)) || index.has(termIdKey(target))) continue
         findings.push({
           file,
           line: i + 1,

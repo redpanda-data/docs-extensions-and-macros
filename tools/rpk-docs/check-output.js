@@ -70,6 +70,7 @@ const {
   flattenCommands,
   shouldExcludeCommand,
   registerKnownCommandPaths,
+  isListItemContinuation,
   decodeHtmlEntities,
   flagDefaultToShow,
   loadTemplate,
@@ -97,7 +98,7 @@ const SEPARATORS = new Set([',', '/', '|'])
 // "1) x", and ". x" (what the override rule "1) -> . " writes). A dot
 // followed by a column of spaces is a table row whose value is "."
 // (rpk topic consume's unpack table), not a marker.
-const SOURCE_LIST_MARKER = /^[ \t]*(?:(?:-|\*+|•|\d+[.)])[ \t]+|\.+ (?=\S))/gm
+const SOURCE_LIST_MARKER = /^[ \t]*(?:(?:-|\*+|\u2022|\d+[.)])[ \t]+|\.+ (?=\S))/gm
 
 // First line of a shell block: a "$ " prompt, a VAR=value assignment, a
 // path, a lowercase program name (rpk, cat, sudo), or a flag-only line.
@@ -244,13 +245,13 @@ function applySourceRewrites(text, textTransformations, options = {}) {
 function normalizeTokens(text) {
   const raw = text
     // Asciidoctor's typographic replacements, mapped back to their source.
-    .replace(/[‘’]/g, "'")
-    .replace(/[“”]/g, '"')
-    .replace(/—/g, '--')
-    .replace(/…/g, '...')
-    .replace(/→/g, '->').replace(/⇒/g, '=>')
-    .replace(/←/g, '<-').replace(/⇐/g, '<=')
-    .replace(/©/g, '(C)').replace(/®/g, '(R)').replace(/™/g, '(TM)')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201c\u201d]/g, '"')
+    .replace(/\u2014/g, '--')
+    .replace(/\u2026/g, '...')
+    .replace(/\u2192/g, '->').replace(/\u21d2/g, '=>')
+    .replace(/\u2190/g, '<-').replace(/\u21d0/g, '<=')
+    .replace(/\u00a9/g, '(C)').replace(/\u00ae/g, '(R)').replace(/\u2122/g, '(TM)')
     // Admonition labels (override rules turn Note: into NOTE:, which renders
     // as an icon cell that renderedText drops).
     .replace(/(^|\n|\u0004 )[ \t]*(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION):[ \t]+/g, '$1')
@@ -442,6 +443,9 @@ function spanViolations(html, text) {
       }
     } else if (text[i] === CODE_CLOSE) {
       if (SEPARATORS.has(text[i + 1]) && text[i + 2] === CODE_OPEN) continue
+      // A possessive ends the token: `rpk ai`'s credentials file. The
+      // generator writes it as an unconstrained span, which renders whole.
+      if (["'", '\u2019'].includes(text[i + 1]) && text[i + 2] === 's' && !/\w/.test(text[i + 3] || '')) continue
       let j = i + 1
       while (j < text.length && CLOSERS.has(text[j])) j++
       if (j < text.length && !/\s/.test(text[j])) {
@@ -596,7 +600,7 @@ function checkCellShape(adoc, options = {}) {
   if (options.summary) {
     const html = render(text)
     const visible = decodeAll(html.replace(/<[^>]+>/g, ''))
-    if (/<li\b/.test(html) || /(^|\n)[ \t]*(?:[-*•]|\d+[.)])[ \t]+\S/.test(visible) || /(?:^|[:.]\s)[-*•]\s+\S/.test(text.replace(/`[^`]*`/g, ''))) {
+    if (/<li\b/.test(html) || /(^|\n)[ \t]*(?:[-*\u2022]|\d+[.)])[ \t]+\S/.test(visible) || /(?:^|[:.]\s)[-*\u2022]\s+\S/.test(text.replace(/`[^`]*`/g, ''))) {
       violations.push({ invariant: 'cell-shape', reason: `summary holds list markers: "${text.slice(0, 80)}"` })
     }
   }
@@ -863,7 +867,7 @@ function checkPage(adoc) {
   // holds its markers.
   for (const p of html.match(/<p>[\s\S]*?<\/p>/g) || []) {
     const text = decodeAll(p.replace(/<[^>]+>/g, ''))
-    const marker = text.match(/(?:^|\n)[ \t]*((?:[-*•]|\d+[.)])[ \t]+\S.{0,40})/)
+    const marker = text.match(/(?:^|\n)[ \t]*((?:[-*\u2022]|\d+[.)])[ \t]+\S.{0,40})/)
     if (marker) violations.push({ invariant: 'paragraph-list', reason: `paragraph holds a list marker: "${marker[1]}"` })
   }
   // A backtick outside code is a span Asciidoctor could not render.
@@ -909,7 +913,7 @@ function findHelpTextTypos(tree) {
       found.push({ command, flag, kind: 'doubled word', text: excerpt(prose, m.index, m[0].length) })
     }
     // An en or em dash where a flag's "--" was meant ("run with –verbose").
-    const dash = /(^|[\s(])[–—]([a-z][\w-]*)/g
+    const dash = /(^|[\s(])[\u2013\u2014]([a-z][\w-]*)/g
     while ((m = dash.exec(prose))) {
       found.push({ command, flag, kind: 'dash before a flag name', text: excerpt(prose, m.index + m[1].length, m[0].length - m[1].length) })
     }

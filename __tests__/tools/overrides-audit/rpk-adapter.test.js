@@ -315,9 +315,9 @@ describe('overrides-audit rpk adapter (prose classification)', () => {
       )
       expect(byKey['textTransformations|replacements']).toMatchObject({ class: CLASSES.KEEP, note: expect.stringContaining('1 global replacements rule') })
       expect(byKey['textTransformations|inlineCode'].class).toBe(CLASSES.KEEP)
-      // Every definition these $refs reach is dead, so the $refs is dead too.
+      // The generator does not support $refs, so it is dead.
       expect(byKey['rpk widget create|$refs'].class).toBe(CLASSES.REVIEW)
-      expect(byKey['rpk widget create|$refs'].note).toMatch(/Delete them together with the definitions/)
+      expect(byKey['rpk widget create|$refs'].note).toMatch(/does not support a command-level \$refs/)
       const def = byKey['definitions/common-flags --size|flags.description']
       expect(def.class).toBe(CLASSES.REVIEW)
       expect(def.note).toMatch(/Dead override: .*referenced by 1 command/)
@@ -373,7 +373,7 @@ describe('overrides-audit rpk adapter (prose classification)', () => {
       expect(byKey['rpk widget delete|$refs'].class).toBe(CLASSES.REVIEW)
     })
 
-    test('a $refs that reaches a live definition stays KEEP', () => {
+    test('a $refs is dead even when its definition is live through $ref', () => {
       const { byKey } = auditWith(
         {
           'rpk widget create': { $refs: ['#/definitions/common-flags'] },
@@ -381,7 +381,7 @@ describe('overrides-audit rpk adapter (prose classification)', () => {
         },
         { definitions: { 'common-flags': { regex: { description: 'Use RE2.' } } } }
       )
-      expect(byKey['rpk widget create|$refs'].class).toBe(CLASSES.KEEP)
+      expect(byKey['rpk widget create|$refs'].class).toBe(CLASSES.REVIEW)
       expect(byKey['definitions/common-flags --regex|flags.description'].class).toBe(CLASSES.KEEP)
     })
 

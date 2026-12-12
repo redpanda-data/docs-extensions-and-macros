@@ -14,16 +14,23 @@ function dashify(str) {
   return str.replace(/\s+/g, '-')
 }
 
+// An example caption that ends on one of these words is a lead-in to the
+// code below it ("...to a broker ID `2`, run", "or"), not a sentence.
+const LEAD_IN_END_RE = /\b(?:run|or|and|syntax|following|using|with|like)$/i
+
 /**
- * Ensure string ends with a period
+ * Ensure string ends with a period. Used for example captions, so a
+ * caption that leads into its code block ends with a colon instead
+ * ("run." and "or." read as broken sentences).
  * @param {string} str - Input string
- * @returns {string} String ending with period
+ * @returns {string} String ending with period, or a colon for a lead-in
  */
 function ensurePeriod(str) {
   if (!str) return ''
   const trimmed = str.trim()
   if (!trimmed) return ''
-  if (/[.!?]$/.test(trimmed)) return trimmed
+  if (/[.!?:]$/.test(trimmed)) return trimmed
+  if (LEAD_IN_END_RE.test(trimmed)) return trimmed + ':'
   return trimmed + '.'
 }
 
@@ -410,10 +417,11 @@ function repeat(n, options) {
  * @returns {string} String with escaped pipes
  */
 function escapePipes(str) {
-  if (!str) return ''
+  if (str === undefined || str === null || str === '') return ''
   // Escape literal pipe characters that would break AsciiDoc tables
-  // Use {vbar} which is an AsciiDoc attribute for the pipe character
-  return str.replace(/\|/g, '{vbar}')
+  // Use {vbar} which is an AsciiDoc attribute for the pipe character.
+  // Flag types and valid values can be numbers or pflag enums ("legacy|channel").
+  return String(str).replace(/\|/g, '{vbar}')
 }
 
 /**
@@ -429,6 +437,10 @@ function wrapDescriptionPassthrough(str) {
     // pass:q[] skips special-character substitution, so a placeholder such as
     // <agent> would reach the HTML raw and be dropped as an unknown tag.
     const escaped = str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+      // pass:q[] does not honor the `+...+` passthrough that flag globs use
+      // (`+--teams-*+`), so two globs would render their * as bold. Write
+      // the span as plain inline code with each * as a character reference.
+      .replace(/`\+([^`]*?)\+`/g, (m, inner) => '`' + inner.replace(/\*/g, '&#42;') + '`')
     return `pass:q[${escaped}]`
   }
   return str
