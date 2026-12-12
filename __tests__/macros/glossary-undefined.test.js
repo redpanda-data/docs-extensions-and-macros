@@ -41,6 +41,14 @@ describe('glossterm targets', () => {
     expect(warnings).toHaveLength(0)
   })
 
+  test('a target written as the term ID resolves to the term, with its definition', () => {
+    const html = convert('glossterm:seed-server[] and glossterm:tiered-storage[]', [termFile('seed server'), termFile('Tiered Storage')])
+    expect(warnings).toHaveLength(0)
+    expect(html).toMatch(/About seed server\./)
+    expect(html).toMatch(/About Tiered Storage\./)
+    expect(html).not.toMatch(/not yet defined/)
+  })
+
   test('an alt label or a different case resolves to the term, with its definition', () => {
     const html = convert('glossterm:Redpanda broker[] and glossterm:Broker[]', [termFile('broker', ':alt-labels: Redpanda broker\n')])
     expect(warnings).toHaveLength(0)
