@@ -141,7 +141,8 @@ function normalizeWords(text) {
     // List markers, which render as list items: convertMarkdownLists
     // (- item -> * item), convertNumberedListsToAsciiDoc (1. item -> . item),
     // convertBulletedDefinitionListsToAsciiDoc, and override rule "1) -> . ".
-    .replace(/^[ \t]*(?:[-*\u2022]|\d+[.)]|\.)[ \t]+/gm, '')
+    // Nested items (** and ***) are list markers too.
+    .replace(/^[ \t]*(?:-|\*{1,5}|\u2022|\d+[.)]|\.)[ \t]+/gm, '')
     // Admonition labels (override rules turn Note: into NOTE:, which renders
     // as an icon cell that renderedText drops).
     .replace(/(^|\n)[ \t]*(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION):[ \t]+/g, '$1')
