@@ -126,13 +126,18 @@ module.exports.register = function (registry, config = {}) {
 
 
   // The term a glossterm target names: its term-name exactly, otherwise its
-  // term-name or one of its alt-labels, ignoring case.
+  // term-name or one of its alt-labels, ignoring case, otherwise the term
+  // whose ID the target spells (glossterm:seed-server[] for "seed server").
+  // Older pages name a term by its file name, and their branches are not
+  // edited any more.
   function findTerm (gloss, target) {
     const exact = gloss.find((candidate) => candidate.term === target)
     if (exact) return exact
     const key = labelKey(target)
+    const id = termId(target)
     return gloss.find((candidate) => labelKey(candidate.term) === key) ||
-      gloss.find((candidate) => (candidate.altLabels || []).some((alt) => labelKey(alt) === key))
+      gloss.find((candidate) => (candidate.altLabels || []).some((alt) => labelKey(alt) === key)) ||
+      gloss.find((candidate) => termId(candidate.term) === id)
   }
 
   const warned = new Set()

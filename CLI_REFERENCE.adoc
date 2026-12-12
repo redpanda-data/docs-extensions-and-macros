@@ -40,7 +40,7 @@ display help for command
 * `mcp-version` - Show MCP server version and configuration information
 * `check-dispatch-graph` - Check the repository_dispatch graph between engineering and docs repos: senders without listeners, listeners without senders, never-fired senders, failing receivers (exit 0 clean, 1 findings, 2 could not run)
 * `lint-strings` - Lint user-facing doc strings embedded in engineering source code (properties, metrics, ...)
-* `detect-enterprise-gating` - Find enterprise gating changes (license_required_feature values, config::enterprise<> wrappers and restricted values) in a core diff and print them as a doc-impact report
+* `detect-enterprise-gating` - Find enterprise gating changes (license_required_feature values, config::enterprise<> wrappers and restricted values, inline license checks) in a core diff and print them as a doc-impact report
 * `detect-install-pack-changes` - Find user-visible Redpanda Cloud install-pack changes (customer-managed and read-only properties, release lines, Redpanda versions) in a cloudv2 diff and print them as a doc-impact report
 * `declared-changes` - Read the user-facing change a PR description declares (UX Changes, User impact and why, and non-bug-fix Release Notes) and print it as JSON
 * `doc-impact-recording` - Extract the docs MCP calls from a Claude Code transcript into a doc-impact eval recording
@@ -1541,6 +1541,12 @@ Docs repo root, the directory that holds modules/ (default: current directory)
 `--files <path>`::
 Changed-files list (one repo-relative path per line, for example from `gh pr diff --name-only`): lint only listed .adoc files and pages that reference a listed image
 
+`--diff <base>`::
+Only block on image macros the PR added or changed, and image files it changed, from `git diff <base>...HEAD`; findings already on <base> are warnings
+
+`--diff-file <path>`::
+The same as --diff, from a unified diff file (for example the PR files API patches)
+
 `--format <format>`::
 Output format: human or json (default: "human")
 
@@ -1804,6 +1810,9 @@ Dataset files that bypass selection, recognized by name: redpanda-properties-v<t
 `--files <path...>`::
 Scan only these files, relative to --docs-dir
 
+`--diff <base>`::
+Fail only on findings on lines added or changed since <base> (git diff <base>...HEAD); findings on other lines are reported but do not fail
+
 `--report-dir <path>`::
 Where to write reference-values-report.json and reference-values-report.md (default: ".")
 
@@ -2023,7 +2032,7 @@ display help for command
 * `k8s-release-notes` - Generate release notes for the Redpanda Operator and Helm charts from a changelog release body
 * `operator-flags` - Generate the Redpanda Operator flag reference and its data from an operator release. Requires --tag, --branch or --source-dir.
 * `crd-spec` - Generate Asciidoc documentation for Kubernetes CRD references. Requires either --tag or --branch.
-* `bundle-openapi` - Bundle Redpanda OpenAPI fragments for admin and connect APIs. Requires either --tag or --branch.
+* `bundle-openapi` - Bundle Redpanda OpenAPI fragments for the admin and connect APIs, or stitch the Swagger specs for the Schema Registry and HTTP Proxy APIs. Requires either --tag or --branch.
 * `update-connect-version` - Update the Redpanda Connect version in antora.yml
 * `kapa-source-groups` - Generate the docs version segment to Kapa source group mapping from Kapa's ingestion API
 * `help` - display help for command
@@ -2077,6 +2086,18 @@ Fail if the cluster is not healthy within this many seconds (default: CLUSTER_RE
 
 `--settle-timeout <seconds>`::
 Stop waiting for new metric families after this many seconds (default: METRICS_SETTLE_MAX or 300)
+
+`--source-repo <path>`::
+Local clone of the Redpanda source that has the tag or branch. The run then lists every metric family the source registers. A metric the scrape misses is still documented, from source and without labels, and is listed in metrics-gaps.json in the output directory
+
+`--overrides <path>`::
+Metric overrides to merge into redpanda-metrics-<tag>.json (docs-data/metric-overrides.json): reader text, sections, usage, and the labels of a metric the cluster did not export
+
+`--retire-overrides`::
+With --overrides and --source-repo or --inventory, delete from that file every part that no longer changes anything: text that now matches Redpanda, text marked retirement_pending, labels that stood in for a metric the cluster now exports, and the whole override of a metric that an earlier dataset in --dataset-dir has and the source no longer registers
+
+`--strict`::
+With --source-repo, fail and write nothing when the scrape misses a metric that has no written reason in docker-compose/metrics/expected-absent.json. Releases before 25.3 cannot turn on the features behind every metric, so for them the run warns that --strict does not apply and writes the output
 
 `--inventory <path>`::
 Source inventory from tools/metrics/extract_source.py. Adds the defining file to each metric in redpanda-metrics-<tag>.json, and the families the source registers that the scrape did not see
@@ -2523,6 +2544,9 @@ Regenerate docs from an existing versioned JSON file (skips building)
 
 `--plugin <name>`::
 Refresh a single rpk plugin's docs (ai, connect, k8s, check). Requires --from-json. Installs the plugin, splices its fresh subtree into the snapshot, and re-renders.
+
+`--resave-snapshot`::
+With --from-json, rewrite the snapshot tree with the current overrides applied. Writes only when the tree changes. A --plugin refresh already saves the snapshot, so the flag has no effect there.
 
 `--plugin-version <version>`::
 Plugin version to install and record (for example, 4.102.0). Defaults to the latest published version.
@@ -3146,7 +3170,7 @@ npx doc-tools generate crd-spec \
 
 === generate bundle-openapi
 
-Bundles Redpanda's OpenAPI specification fragments into complete, usable OpenAPI 3.1 documents for both Admin API and Connect API. Clones the Redpanda repository at a specified version, collects OpenAPI fragments that are distributed throughout the codebase (alongside endpoint implementations), uses Buf and Redocly CLI to bundle and validate the specifications, and generates separate complete OpenAPI files for each API surface. The resulting specifications can be used for API documentation, client SDK generation, or API testing tools.
+Bundles Redpanda's OpenAPI specification fragments into complete, usable OpenAPI 3.1 documents for both Admin API and Connect API. Clones the Redpanda repository at a specified version, collects OpenAPI fragments that are distributed throughout the codebase (alongside endpoint implementations), uses Buf and Redocly CLI to bundle and validate the specifications, and generates separate complete OpenAPI files for each API surface. The resulting specifications can be used for API documentation, client SDK generation, or API testing tools. The Schema Registry and HTTP Proxy APIs have no protos. For the schema-registry and http-proxy surfaces, the command stitches the Swagger 2.0 JSON fragments in src/v/pandaproxy/api/api-doc/ into one spec, the same way the broker builds the document it serves at GET /v1. These surfaces do not need Buf or a bundler.
 
 *Why use it:*
 
@@ -3171,13 +3195,19 @@ Branch name for in-progress content
 Repository URL. The default is a private repo, so requires a GitHub token (resolved from GIT_CREDENTIALS, REDPANDA_GITHUB_TOKEN, ACTIONS_BOT_TOKEN, GITHUB_TOKEN, VBOT_GITHUB_API_TOKEN, or GH_TOKEN, in that priority order) (default: "https://github.com/redpanda-data/streaming-enterprise.git")
 
 `-s, --surface <surface>`::
-Which API surfaces to bundle (choices: "admin", "connect", "both")
+Which API surfaces to bundle ("both" means admin and connect) (choices: "admin", "connect", "schema-registry", "http-proxy", "both")
 
 `--out-admin <path>`::
 Output path for admin API (default: "admin/redpanda-admin-api.yaml")
 
 `--out-connect <path>`::
 Output path for connect API (default: "connect/redpanda-connect-api.yaml")
+
+`--out-schema-registry <path>`::
+Output path for Schema Registry API (default: "schema-registry/schema-registry.json")
+
+`--out-http-proxy <path>`::
+Output path for HTTP Proxy API (default: "http-proxy/http-proxy.json")
 
 `--admin-major <string>`::
 Admin API major version (default: "v2.0.0")
@@ -3218,6 +3248,12 @@ npx doc-tools generate bundle-openapi \
   --surface admin \
   --use-admin-major-version
 
+# Stitch the Schema Registry API spec
+npx doc-tools generate bundle-openapi \
+  --tag v26.3.1 \
+  --surface schema-registry \
+  --out-schema-registry schema-registry/schema-registry.json
+
 # Full workflow: generate API specs for new release
 VERSION=$(npx doc-tools get-redpanda-version)
 npx doc-tools generate bundle-openapi --tag $VERSION --surface both
@@ -3228,8 +3264,8 @@ npx doc-tools generate bundle-openapi --tag $VERSION --surface both
 - Git to clone the streaming-enterprise repository
 - A GitHub token (resolved from GIT_CREDENTIALS, REDPANDA_GITHUB_TOKEN, ACTIONS_BOT_TOKEN, GITHUB_TOKEN, VBOT_GITHUB_API_TOKEN, or GH_TOKEN, in that priority order) with
   access to redpanda-data/streaming-enterprise, which is private
-- Buf tool (automatically installed via npm)
-- Redocly CLI or vacuum for OpenAPI bundling (automatically detected)
+- Buf tool (automatically installed via npm), for the admin and connect surfaces only
+- Redocly CLI or vacuum for OpenAPI bundling (automatically detected), for the admin and connect surfaces only
 - Internet connection to clone repository
 - Sufficient disk space for repository clone (~2GB)
 
@@ -3597,16 +3633,19 @@ doc-tools overrides audit [options]
 Path to the overrides JSON file (for example docs-data/property-overrides.json)
 
 `--extracted <path>`::
-Path to the extracted source JSON: the property extractor raw output (properties surface) or the newest docs-data/rpk-v<version>.json snapshot (rpk surface, compared against its raw_tree)
+Path to the extracted source JSON: the property extractor raw output (properties surface), the newest docs-data/rpk-v<version>.json snapshot (rpk surface, compared against its raw_tree), or the output of tools/metrics/extract_source.py (metrics surface)
 
 `--surface <surface>`::
-Override surface to audit (choices: "properties", "rpk", default: "properties")
+Override surface to audit (choices: "properties", "rpk", "metrics", default: "properties")
 
 `--format <format>`::
 Output format (choices: "json", "human", default: "json")
 
 `--repo <path>`::
-Alternative to --extracted. Properties: a redpanda checkout to extract raw source strings from. rpk: a streaming-enterprise src/go/rpk directory; without --extracted, the audit builds rpk there and reads its --print-tree output, and unless --locations is given it also locates each string so UPSTREAMABLE rows carry source_file/source_line. Run it on Linux, where the docs snapshot comes from
+Alternative to --extracted. Properties: a redpanda checkout to extract raw source strings from. rpk: a streaming-enterprise src/go/rpk directory; without --extracted, the audit builds rpk there and reads its --print-tree output, and unless --locations is given it also locates each string so UPSTREAMABLE rows carry source_file/source_line. Run it on Linux, where the docs snapshot comes from. Metrics: a streaming-enterprise checkout; the audit lists the metric families it registers at HEAD, or at --ref
+
+`--ref <ref>`::
+metrics only: the git ref --repo is read at, instead of HEAD
 
 `--locations <path>`::
 rpk only: output of the locate-strings analyzer (tools/rpk-docs/scripts/locate-strings) to take source_file/source_line from, instead of running it through --repo
@@ -3676,6 +3715,9 @@ Path to a JSON array of triaged candidate rows
 
 `--section <section>`::
 Which report section to build (choices: "upstream", "retirement", "ambiguous", "unlocatable")
+
+`--surface <surface>`::
+The surface the candidates came from, for the wording of the section. Needed only for a section with no candidates, because rows from the metrics surface carry it (choices: "properties", "rpk", "metrics")
 
 `-h, --help`::
 display help for command
