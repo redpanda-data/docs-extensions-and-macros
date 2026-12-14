@@ -1,6 +1,7 @@
 'use strict'
 
 const generateIndex = require('./generate-index')
+const { isStaleRecord } = require('./stale-records')
 const { getTaxonomy } = require('../../extension-utils/taxonomy')
 const { raiseListenerLimit } = require('../util/raise-listener-limit')
 const algoliasearch = require('algoliasearch')
@@ -133,12 +134,7 @@ function register ({
 
     // Identify objects to delete (stale content)
     for (const [objectID, obj] of existingObjectsMap) {
-      // Only delete Doc pages (not API) and Labs that aren't interactive
-      const shouldDelete = (obj.type === 'Doc' && !obj.objectID.includes('/api/')) ||
-                          (!obj.type) ||
-                          (obj.type === 'Lab' && !obj.interactive)
-
-      if (shouldDelete) {
+      if (isStaleRecord(obj)) {
         objectsToDelete.push(objectID)
       }
     }

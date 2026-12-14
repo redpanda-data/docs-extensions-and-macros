@@ -488,6 +488,14 @@ glossterm:blockcommented[]
     expect(code).toBe(0)
   })
 
+  test('accepts a target written as the term ID, as the macro does', async () => {
+    const seed = '=== seed server\n:term-name: seed server\n:hover-text: About seed servers.\n:category: Redpanda core\n'
+    const page = '= P\n:page-topic-type: concept\n\nA glossterm:seed-server[] and a glossterm:seed-broker[].\n'
+    const root = makeRepo({ 'shared/modules/terms/partials/seed-server.adoc': seed, 'modules/x/pages/p.adoc': page })
+    const { result } = await cli(['modules'], { root, taxonomy: TAXONOMY })
+    expect(result.findings.filter((f) => f.rule === 'unknown-glossary-term').map((f) => f.value)).toEqual(['seed-broker'])
+  })
+
   test('skips listing and literal blocks, and reads named attributes like the macro', async () => {
     const page = `= P
 :page-topic-type: concept
