@@ -1,5 +1,17 @@
 # Changelog
 
+## [5.74.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.73.0...v5.74.0) (2026-12-14)
+
+
+### Features
+
+* adopt the meaning badges in macros and templates ([#511](https://github.com/redpanda-data/docs-extensions-and-macros/issues/511)) ([bf4b8ba](https://github.com/redpanda-data/docs-extensions-and-macros/commit/bf4b8ba4ac4dabf5e3e5128a3123ab19034933a4))
+
+
+### Bug fixes
+
+* **rpcn:** wait for a fresh release's docs asset, and keep Bloblang's Cloud flag honest ([#547](https://github.com/redpanda-data/docs-extensions-and-macros/issues/547)) ([47ef28a](https://github.com/redpanda-data/docs-extensions-and-macros/commit/47ef28a1f7a4b12be4c99138edf878217f2895ee))
+
 ## [5.73.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.72.0...v5.73.0) (2026-12-14)
 
 
