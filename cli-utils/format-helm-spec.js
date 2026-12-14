@@ -4,8 +4,9 @@
  * Cleans up the AsciiDoc that pandoc produces from a chart's helm-docs README
  * so that it renders correctly as a docs page.
  *
- * docs.redpanda.com URLs are deliberately left as they are: the url-to-xref
- * Antora extension converts them to validated xrefs at site build time.
+ * docs.redpanda.com URLs are left as they are here. The helm-spec command
+ * converts them to xrefs against a docs checkout after this step; without a
+ * checkout, the url-to-xref Antora extension converts them at site build time.
  */
 function formatHelmSpec (doc) {
   const formatted = doc

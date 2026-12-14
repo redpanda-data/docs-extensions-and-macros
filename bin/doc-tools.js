@@ -2038,7 +2038,9 @@ automation
   .option('--readme <file>', 'Relative README.md path inside each chart dir', 'README.md')
   .option('--output-dir <dir>', 'Where to write generated AsciiDoc files', 'modules/reference/pages')
   .option('--output-suffix <suffix>', 'Suffix to append to each chart name', '-helm-spec.adoc')
-  .action((opts) => {
+  .option('--docs-root <dir>', 'Docs checkout whose pages docs.redpanda.com URLs are converted into xrefs against (default: the current directory when it holds antora.yml)')
+  .option('--lender <path...>', 'Other component checkouts read into the same catalog, so URLs that point at their pages become component-qualified xrefs (for example ../rp-connect-docs)')
+  .action(async (opts) => {
     verifyHelmDependencies()
 
     let root = opts.chartDir
@@ -2128,6 +2130,35 @@ automation
     const outDir = path.resolve(opts.outputDir)
     fs.mkdirSync(outDir, { recursive: true })
 
+    // The charts' value comments carry absolute docs.redpanda.com URLs, most
+    // of them to /current/. Convert them against the docs checkout, as
+    // crd-spec does, so that a page on a version branch links to its own
+    // version's pages. Left as URLs, the url-to-xref extension resolves them
+    // at site build time to the latest version, whatever version the page is
+    // in. A URL that matches no page in the checkout is left as written and
+    // listed.
+    const docsRoot = opts.docsRoot
+      ? path.resolve(opts.docsRoot)
+      : (fs.existsSync(path.join(process.cwd(), 'antora.yml')) ? process.cwd() : null)
+    const lenders = (opts.lender || []).map((dir) => path.resolve(dir))
+    if (!docsRoot && lenders.length) {
+      console.error('Error: --lender needs a docs checkout to convert against: run inside a docs checkout or pass --docs-root')
+      process.exit(1)
+    }
+    let linkContext = null
+    if (docsRoot) {
+      const { buildDocsResolverContext, describeResolverContext } = require('../cli-utils/docs-links-to-xrefs.js')
+      try {
+        linkContext = await buildDocsResolverContext(docsRoot, { lenders })
+      } catch (err) {
+        console.error(`Error: Cannot map docs URLs to xrefs: ${err.message}`)
+        process.exit(1)
+      }
+      console.log(describeResolverContext(linkContext, docsRoot))
+    } else {
+      console.warn('⚠️ No docs checkout to map against (pass --docs-root); docs.redpanda.com URLs are left as written.')
+    }
+
     for (const chartPath of charts) {
       const name = path.basename(chartPath)
       console.log(`Processing chart "${name}"…`)
@@ -2204,6 +2235,10 @@ automation
       const helmMarker = generatedMarker('helm-docs', `the ${name} chart's values.yaml and README in redpanda-data/operator-enterprise`) + '\n\n'
       doc = helmMarker + doc
       fs.writeFileSync(outFile, doc, 'utf8')
+      if (linkContext) {
+        const { convertDocsLinksInFile, formatDocsLinkReport } = require('../cli-utils/docs-links-to-xrefs.js')
+        console.log(formatDocsLinkReport(convertDocsLinksInFile(outFile, linkContext), outFile, linkContext))
+      }
 
       console.log(`Done: Wrote ${outFile}`)
     }
