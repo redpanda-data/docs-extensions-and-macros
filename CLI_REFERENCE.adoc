@@ -2774,6 +2774,12 @@ Where to write generated AsciiDoc files (default: "modules/reference/pages")
 `--output-suffix <suffix>`::
 Suffix to append to each chart name (default: "-helm-spec.adoc")
 
+`--docs-root <dir>`::
+Docs checkout whose pages docs.redpanda.com URLs are converted into xrefs against (default: the current directory when it holds antora.yml)
+
+`--lender <path...>`::
+Other component checkouts read into the same catalog, so URLs that point at their pages become component-qualified xrefs (for example ../rp-connect-docs)
+
 `-h, --help`::
 display help for command
 
