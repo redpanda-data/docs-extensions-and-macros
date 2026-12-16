@@ -18,6 +18,53 @@ antora:
   - '@redpanda-data/docs-extensions-and-macros/asciidoc-extensions/add-line-numbers-highlights'
 ```
 
+== badge
+
+Marks a meaning inline, such as Beta, Enterprise, or the version a feature arrived in. It renders the docs UI meaning badge, so every page and every generated reference shows each meaning the same way.
+
+=== Usage
+
+```asciidoc
+badge::[label=beta]
+badge::[label=Since v25.1, product=Redpanda]
+badge::[label=Since rpk connect 4.2.0, product=rpk connect]
+badge::[label=deprecated, tooltip="Use the new flag instead."]
+badge::[label=enterprise, size=sm]
+```
+
+The label picks the meaning and the exact text shown:
+
+[cols="1,1,1"]
+|===
+| `label` | Class | Text
+
+| `beta` | `rp-badge--beta` | Beta
+| `preview` | `rp-badge--preview` | Preview
+| `limited`, `limited availability` | `rp-badge--limited` | Limited availability
+| `deprecated` | `rp-badge--deprecated` | Deprecated
+| `eol`, `end of life` | `rp-badge--eol` | End of life
+| `eol soon`, `end of life soon` | `rp-badge--eol-soon` | End of life soon
+| `new` | `rp-badge--new` | New
+| `since <version>` | `rp-badge--since` | Since v<version>
+| `since <product> <version>` | `rp-badge--since` | Since <product> v<version>
+| `enterprise` | `rp-badge--enterprise` | Enterprise
+| `cloud`, `byoc`, `serverless`, `dedicated` | `rp-badge--cloud` | Cloud, BYOC, Serverless, Dedicated
+| `self-managed` | `rp-badge--self-managed` | Self-Managed
+| `certified` | `rp-badge--certified` | Certified
+| `community` | `rp-badge--community` | Community
+| anything else | `rp-badge--neutral` | the label as written
+|===
+
+Every badge has a tooltip, rendered as `data-tooltip`. Each meaning has standard text, a Since badge reads "Introduced in <product> v<version>." with the product from a `product` attribute (`badge::[label=Since 25.1, product=Redpanda]`) or, when there is none, from a product named in the label (`badge::[label=Since rpk connect 4.2.0]`). When both are present, the `product` attribute wins. Any other badge falls back to its label. A `tooltip` attribute replaces the default. `size=sm` adds `rp-badge--sm` for dense contexts. Labels never carry parentheses. The older `badge badge--*` classes stay on the same element for pages built with an older UI bundle, and the `convert-to-markdown` extension writes each badge as a parenthetical, such as `(beta)`, `(since v25.1)`, or `(since rpk connect v4.2.0)`.
+
+=== Registration
+
+```yaml
+asciidoc:
+  extensions:
+  - '@redpanda-data/docs-extensions-and-macros/macros/badge'
+```
+
 == config_ref
 
 IMPORTANT: `config_ref` is deprecated. The `prop` macro supersedes all of its functionality: it validates names against the published property reference, discovers the target page dynamically instead of taking a manual path, powers hover tooltips, and its `helm-path=auto` attribute replaces `config_ref`'s Kubernetes prefixing with a per-property correct Helm values path (`config_ref` prefixed every property with `storage.tiered.config.`, mislabeling non-tiered properties). Migrate call sites with `doc-tools generate migrate-property-refs --config-refs`. The macro stays registered only because older versioned docs, which are frozen, still contain it; generated content emits `prop` (the extractor rewrites any `config_ref` it finds).
@@ -66,7 +113,7 @@ asciidoc:
 
 == enterprise
 
-This inline macro marks a feature as an enterprise feature in prose. The feature name renders as a uniquely styled term with a tooltip explaining that the feature requires an Enterprise Edition license, and links to the feature's documentation or to the licensing page.
+This inline macro marks a feature as an enterprise feature in prose. The feature name renders as a uniquely styled term with a tooltip explaining that the feature requires an Enterprise Edition license, and links to the feature's documentation or to the licensing page. The term also carries "(Enterprise)" as visually hidden text. The lock and the color are CSS, which agents reading the page, search indexers, and screen readers never see, so the words carry the meaning for them. The Markdown export drops this text and writes its own `(enterprise)` marker.
 
 The macro validates its target against the enterprise features registry: `modules/ROOT/partials/enterprise-features.yml` in the `shared` component (the `shared/` folder of the docs repository). The registry is the canonical list of enterprise features and their approved external names. Targets are matched case-insensitively, including aliases, and the canonical name, feature page link, and tooltip come from the matching entry. A target that matches no entry is reported according to `enterprise-validate` and renders as plain text -- no styling, tooltip, or link, since there is nothing verified to style it with. To mark a new feature as enterprise, add it to the registry first.
 
@@ -91,7 +138,7 @@ text::
 Optional display text override. Use it when the sentence needs different casing or phrasing than the feature name.
 
 tooltip::
-Optional tooltip text override. Overrides the registry entry's `tooltip`. The default is `<feature> requires an Enterprise Edition license.`
+Optional tooltip text override. Overrides the registry entry's `tooltip`. The default is `Requires an Enterprise Edition license.`
 
 === Configuration options
 
@@ -105,7 +152,7 @@ enterprise-feature-role::
 CSS class applied to the wrapping span. The default is `enterprise-feature`. Style this class in the UI bundle to give enterprise terms a consistent visual treatment.
 
 enterprise-tooltip::
-Controls the tooltip attribute: `title` (default), `true` (renders `data-enterprise-tooltip` for UI-driven tooltips), any attribute name starting with `data-`, or `false` to disable tooltips.
+Controls the tooltip attribute: `data-tooltip` (default, the attribute the docs UI turns into a tooltip on hover, keyboard focus, and tap), `title`, `true` (renders `data-enterprise-tooltip`), any attribute name starting with `data-`, or `false` to disable tooltips. The default tooltip text is "Requires an Enterprise Edition license." unless the registry entry or the `tooltip` attribute gives one.
 
 enterprise-links::
 Set to `false` to render the term without a link.
@@ -162,7 +209,7 @@ Add `beta: true` to a registry entry to mark the feature as beta. The macro then
 
 Add `beta-tooltip` to give the badge hover text.
 
-Do not write a `badge:` macro call into `feature-suffix` to achieve this. The badge is emitted as an inline passthrough, so it renders whether or not the consuming playbook registers the `badge` macro, and it degrades to the text `(beta)` in Markdown. A hand-written macro call renders as literal source text in any build that does not register that macro.
+Do not write a `badge:` macro call into `feature-suffix` to achieve this. The badge is emitted as an inline passthrough, so it renders whether or not the consuming playbook registers the `badge` macro, and the `convert-to-markdown` extension keeps it as `(beta)` in Markdown. A hand-written macro call renders as literal source text in any build that does not register that macro.
 
 === Markdown output
 
@@ -235,7 +282,7 @@ Registered together with the `enterprise` inline macro.
 
 == prop
 
-This inline macro references a Redpanda configuration property in prose. The property renders as a marked `<code>` element (`property-ref` class plus a `data-property-name` attribute) that the docs UI decorates with a hover-documentation tooltip. Marking is opt-in: only properties referenced through this macro get tooltips, so ambiguous words such as `admin` or `rack` in unrelated contexts (Helm values, feature settings) are never decorated by mistake.
+This inline macro references a Redpanda configuration property in prose. The property renders as a marked `<code>` element (`property-ref` class plus a `data-property-name` attribute) that the docs UI decorates with a hover-documentation tooltip. A property that needs an Enterprise license (`is_enterprise` in the property data) also gets the `is-enterprise-property` class on the `<code>` element, followed by the same visually hidden " (Enterprise)" text the `enterprise` macro emits, placed after the `<code>` element so the code text stays the exact property name. The `convert-to-markdown` extension writes it as an `(enterprise)` marker after the name, for example `+`audit_enabled` (enterprise)+`. Cloud pages (`env-cloud` set) get neither, because Redpanda Cloud has no Enterprise license. Marking is opt-in: only properties referenced through this macro get tooltips, so ambiguous words such as `admin` or `rack` in unrelated contexts (Helm values, feature settings) are never decorated by mistake.
 
 The macro checks that a property is actually available to the audience reading the page, and links it only where a page documents it. It validates against the published property data: a `redpanda-properties-<tag>.json` attachment in the `reference` module, the same data the tooltips fetch at runtime. See <<prop-availability>> for which properties each doc set may reference and <<prop-version-selection>> for which file a given page uses. To migrate existing plain-backtick property mentions, use `doc-tools generate migrate-property-refs`. To render a property's value (its default, minimum, unit, and so on) rather than its name, use <<propval>>. For `rpk` flag and Connect field values, see <<rpkval>> and <<connectval>>; for a linked `rpk` command, see <<rpkcmd>>. For metric names and values, see <<metric>> and <<metricval>>.
 
@@ -809,6 +856,67 @@ These never fail the build: `no-data` (no rpk data for the page) and `no-page` (
 
 Registered by the `prop` macro's extension (see <<rpkval>>).
 
+[[opflag]]
+== opflag and opflagval
+
+`opflag:` links a flag of the Redpanda Operator's `run` command to its entry on the generated flag reference (`reference:k-operator-flags.adoc`), and `opflagval:` renders one value of a flag. Both read the flag data that `doc-tools generate operator-flags` writes, so a flag name, type or default in prose cannot go stale or name a flag that does not exist.
+
+=== Usage
+
+[source,asciidoc]
+----
+Pass opflag:[--unbind-pvcs-after=60s] to enable the PVCUnbinder.
+The default of opflag:[--unbind-pvcs-after] is opflagval:[--unbind-pvcs-after], which disables it.
+----
+
+`opflag:[--flag]` renders the flag as written, including a value after `=`, and links its anchor on the reference page of the page's own component version. A value can hold commas, as in `opflag:[--additional-controllers=nodeWatcher,decommission]`. The leading dashes are optional, with or without a value: `opflag:[unbind-pvcs-after=60s]` renders `--unbind-pvcs-after=60s`. A global logging flag, such as `--log-level`, is accepted too.
+
+`opflagval:[--flag,field]` renders one field. The field defaults to `default`.
+
+[[opflagval-fields]]
+[cols="1,2,2"]
+|===
+| Field | Source in the flag data | Example
+
+| `default`
+| `default`, pflag's DefValue, as `--help` prints it. An empty string renders `""`
+| `0s`, `cluster.local`, `[]`
+
+| `type`
+| `type`, the pflag value type
+| `duration`, `bool`, `stringToString`
+
+| `description`
+| `usage`, the help text, rendered as AsciiDoc with every `--flag` in code, as the reference page renders it
+| "How long a broker Pod stays Pending before ..."
+
+| `deprecated`
+| Whether `deprecated` is set. `format=raw` gives `true` or `false`
+| `yes` or `no`
+|===
+
+=== Which data and page a call reads
+
+The data is `operator-flags-<version>.json` in the `reference` module's attachments, for the page's own release series: a page in `streaming` 26.2 reads the file for operator v26.2.x, and no other. Cloud and Agentic Data Plane pages never borrow it. With no data, `opflag:` renders plain code and `opflagval:` renders `<unknown FIELD>`, and the build warns once for the component version.
+
+The link target is `reference:k-operator-flags.adoc` in the same component version. Each flag's anchor is its name without dashes, such as `#unbind-pvcs-after`.
+
+=== Failures and validation modes
+
+The `operator-validate` attribute sets how problems are reported: `warn` (default), `error` (fail the build), or `off`.
+
+* An unknown flag warns with the nearest flag names and renders plain code.
+* A deprecated flag warns with its deprecation message. A deprecated flag, hidden or not, links its entry in the Deprecated flags section of the reference page. A hidden flag that is not deprecated warns and renders plain code, because the reference page leaves it out. Add `deprecated=ok` to a call that mentions one on purpose, such as a page that tells readers to remove it: `opflag:[--allow-pv-rebinding,deprecated=ok]`.
+* An unsupported field lists the supported ones.
+
+=== Checking prose with check-reference-values
+
+`doc-tools check-reference-values --kinds operator` checks `opflag:` and `opflagval:` calls, and the flags typed where the operator reads them: the items of an `additionalCmdFlags:` list in a YAML block, and `additionalCmdFlags={...}` or `additionalCmdFlags[n]=...` in a Helm `--set` argument. A flag the operator does not have is an error. A deprecated or hidden one is a warning, which `// value-check: ignore` above the block acknowledges. A bare `--flag` in a sentence is not checked, because rpk and the operator share flag-shaped names.
+
+=== Registration
+
+Registered by `macros/prop`, like every reference macro. It is also exported as `@redpanda-data/docs-extensions-and-macros/macros/opflag`.
+
 == connectval
 
 This inline macro renders one value of a Redpanda Connect component or config field from the published Connect data, formatted exactly as the generated component reference prints it.
@@ -882,7 +990,7 @@ The first form of the macro is still accepted, and renders the same: the field p
 
 | `introduced` (aliases `since`, `version`)
 | field, component
-| `version`. Hidden on Cloud, where the reference shows no "Requires version"
+| `version`. Hidden on Cloud, where the reference shows no Since badge
 | `4.21.0`
 
 | `required` (inverse alias `optional`)
@@ -1449,9 +1557,9 @@ Registered by the `prop` macro's extension (see <<rpkval>>).
 A field name a macro does not support is a warning (an error in `error` mode) that lists the fields it does. A test in this repository fails when this table and the macros disagree.
 
 [[value-fields-table]]
-[cols="2,3,1,2,2,2,1"]
+[cols="2,3,1,2,2,2,1,1"]
 |===
-| Field | Aliases | propval | rpkval | connectval | bloblval | metricval
+| Field | Aliases | propval | rpkval | connectval | bloblval | opflagval | metricval
 
 | `default`
 |
@@ -1459,6 +1567,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | flag
 | field
 | parameter
+| yes
 |
 
 | `type`
@@ -1468,6 +1577,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | field
 | parameter
 | yes
+| yes
 
 | `description`
 | `desc`
@@ -1475,6 +1585,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | flag, command
 | field, component
 | function, method, parameter
+| yes
 | yes
 
 | `summary`
@@ -1484,12 +1595,14 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | field, component
 |
 |
+|
 
 | `values`
 | `accepted-values`, `annotated_options`, `enum`, `options`
 | yes
 |
 | field
+|
 |
 | yes
 
@@ -1499,6 +1612,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | flag, command
 | field, component
 | function, method
+|
 | yes
 
 | `deprecated`
@@ -1508,6 +1622,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | field, component
 | function, method
 | yes
+| yes
 
 | `status`
 |
@@ -1515,6 +1630,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 | component
 | function, method
+|
 | yes
 
 | `required`
@@ -1524,6 +1640,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | field
 | parameter
 |
+|
 
 | `examples`
 | `example`
@@ -1532,12 +1649,14 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | field
 | function, method
 |
+|
 
 | `advanced`
 | `is_advanced`
 |
 |
 | field
+|
 |
 |
 
@@ -1548,10 +1667,12 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | field
 |
 |
+|
 
 | `enterprise`
 | `is_enterprise`
 | yes
+|
 |
 |
 |
@@ -1563,6 +1684,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 | component
 | function, method
+|
 | yes
 
 | `aliases`
@@ -1572,10 +1694,12 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 
 | `see-also`
 | `seeAlso`, `see_also`
 | yes
+|
 |
 |
 |
@@ -1587,11 +1711,13 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 | yes
 
 | `unit`
 | `units`
 | yes
+|
 |
 |
 |
@@ -1604,10 +1730,12 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 
 | `max`
 | `maximum`
 | yes
+|
 |
 |
 |
@@ -1620,10 +1748,12 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 
 | `nullable`
 |
 | yes
+|
 |
 |
 |
@@ -1636,10 +1766,12 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 
 | `visibility`
 |
 | yes
+|
 |
 |
 |
@@ -1652,6 +1784,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 
 | `shorthand`
 | `short`
@@ -1660,11 +1793,13 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 
 | `usage`
 |
 |
 | command
+|
 |
 |
 | yes
@@ -1676,11 +1811,13 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 
 | `self-hosted-only`
 | `selfHostedOnly`
 |
 | command
+|
 |
 |
 |
@@ -1692,6 +1829,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 | field
 |
 |
+|
 
 | `impure`
 | `is_impure`
@@ -1700,8 +1838,10 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 | function, method
 |
+|
 
 | `labels`
+|
 |
 |
 |
@@ -1715,9 +1855,11 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 | yes
 
 | `buckets`
+|
 |
 |
 |
@@ -1731,6 +1873,7 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 | yes
 
 | `requires`
@@ -1739,9 +1882,11 @@ A field name a macro does not support is a warning (an error in `error` mode) th
 |
 |
 |
+|
 | yes
 
 | `removed`
+|
 |
 |
 |
@@ -1917,7 +2062,7 @@ Each finding has the text written, the main or replacement name, and `proposed`,
 * the file is release, upgrade or migration notes, which record the names of their time.
 +
 The note says which. The report lists the `alias` findings under "Aliases and former names" and counts them in `aliases`; the counts `deprecatedNames`, `namesWritable` and `namesApplied` cover both classes, in macros and spans.
-connect:: Every pipeline config in a YAML listing block or an examples file is walked from its root keys. An unknown component is `unknown-component`, an unknown field is `unknown-field`, and deprecated components and fields are warnings. A YAML comment that states a default ("# Optional (default: "benthos")") is example output that `matches` or is `stale`. A callout ("<3> ... The default is `1024`.") or a sentence that states a field's default is compared with what `connectval:` renders. A `connect:[...]` link names the component and field a stated default belongs to, and `bloblval:` and `connect:` values are macros, never hand-written values.
+connect:: Every pipeline config in a YAML listing block or an examples file is walked from its root keys. An unknown component is `unknown-component`, an unknown field is `unknown-field`, and deprecated components and fields are warnings. On a Cloud checkout, a component that the data marks `cloudSupported: false` and that has no component page in the checkout is `cloud-unavailable-component`, an error. A YAML comment that states a default ("# Optional (default: "benthos")") is example output that `matches` or is `stale`. A callout ("<3> ... The default is `1024`.") or a sentence that states a field's default is compared with what `connectval:` renders. A `connect:[...]` link names the component and field a stated default belongs to, and `bloblval:` and `connect:` values are macros, never hand-written values.
 
 Statuses are propval's, plus `reference` for a thing the data does not have. `--fail-on mismatch` (the default) fails on mismatches, reference errors, and stale rpk and Connect examples; `any` also fails on exact, equivalent and unset values, on reference warnings (deprecated names among them) and on `alias` findings, which catches every hand-written value a macro could render and every name the docs no longer use. An alias renders correctly, so it never fails at the default level, as a deprecated name never does. Unlinked mentions never fail at these levels: `links` fails on everything `any` does and on unlinked mentions. Plugin flags scraped from `--help` never fail, and neither do findings in release notes, upgrade notes or Connect migration guides. A `// value-check: ignore` comment line suppresses the findings on the next line, or in the block it sits directly above. A deprecated name in a macro call that has `deprecated=ok` is not reported, and the summary counts it as acknowledged (<<acknowledging-deprecated-names>>). The acknowledgement applies to macro calls only: a deprecated name in backticked prose is still reported. Exit 0 means nothing failed, 1 that something did, and 2 that the check could not run.
 
@@ -1958,6 +2103,8 @@ The term to be defined.
 
 definition (optional)::
 The definition of the term. If the term is defined in the https://github.com/redpanda-data/docs-site[`shared` component] or the `local-terms` object of the `antora.yml` file, you can omit the definition as it will always be replaced by those definitions.
+
+The term can be the `term-name` of a term file, in any case, or one of its `alt-labels`. A term with no glossary entry and no inline definition renders as plain text with a "<term> not yet defined" tooltip, and the build logs a warning with the page, once per term per page. `doc-tools check-metadata` reports the same targets on the pages a pull request changes.
 
 === Configuration options
 
