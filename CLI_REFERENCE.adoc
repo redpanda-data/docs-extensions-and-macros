@@ -2812,6 +2812,9 @@ npx doc-tools generate helm-spec \
 - For local charts: Chart directory must contain Chart.yaml
 - README.md file in chart directory (optional but recommended)
 - helm-docs and pandoc must be installed
+- To convert links: a docs checkout with Antora installed (npm install in redpanda-data/docs),
+  plus a checkout of each --lender component. Running from a directory that holds antora.yml
+  turns conversion on
 
 === generate cloud-regions
 
