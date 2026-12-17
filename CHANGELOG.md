@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.75.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.75.0...v5.75.1) (2026-12-17)
+
+
+### Bug fixes
+
+* **helm-spec:** convert docs URLs to xrefs against the docs checkout ([#601](https://github.com/redpanda-data/docs-extensions-and-macros/issues/601)) ([d4992f4](https://github.com/redpanda-data/docs-extensions-and-macros/commit/d4992f41388e605052874368fca669e089f8c266))
+
 ## [5.75.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.74.0...v5.75.0) (2026-12-16)
 
 
