@@ -1205,7 +1205,9 @@ jobs:
           STANDARDS_OUTCOME: ${{ steps.standards.outcome }}
           MODE: ${{ needs.gate.outputs.mode }}
         run: |
-          set -uo pipefail
+          # +e: Actions runs this with `bash -e`, and the lint exits 1 when
+          # it has findings. Its exit code is read below.
+          set +e -uo pipefail
           unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           OUT="$RUNNER_TEMP/style-lint"; mkdir -p "$OUT"
           PRIOR="$RUNNER_TEMP/review-scope/prior-blockers.json"
