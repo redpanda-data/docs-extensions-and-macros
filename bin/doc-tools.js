@@ -2028,6 +2028,9 @@ automation
  * - For local charts: Chart directory must contain Chart.yaml
  * - README.md file in chart directory (optional but recommended)
  * - helm-docs and pandoc must be installed
+ * - To convert links: a docs checkout with Antora installed (npm install in redpanda-data/docs),
+ *   plus a checkout of each --lender component. Running from a directory that holds antora.yml
+ *   turns conversion on
  */
 automation
   .command('helm-spec')
@@ -2145,20 +2148,11 @@ automation
       console.error('Error: --lender needs a docs checkout to convert against: run inside a docs checkout or pass --docs-root')
       process.exit(1)
     }
-    let linkContext = null
-    if (docsRoot) {
-      const { buildDocsResolverContext, describeResolverContext } = require('../cli-utils/docs-links-to-xrefs.js')
-      try {
-        linkContext = await buildDocsResolverContext(docsRoot, { lenders })
-      } catch (err) {
-        console.error(`Error: Cannot map docs URLs to xrefs: ${err.message}`)
-        process.exit(1)
-      }
-      console.log(describeResolverContext(linkContext, docsRoot))
-    } else {
+    if (!docsRoot) {
       console.warn('⚠️ No docs checkout to map against (pass --docs-root); docs.redpanda.com URLs are left as written.')
     }
 
+    const written = []
     for (const chartPath of charts) {
       const name = path.basename(chartPath)
       console.log(`Processing chart "${name}"…`)
@@ -2235,15 +2229,31 @@ automation
       const helmMarker = generatedMarker('helm-docs', `the ${name} chart's values.yaml and README in redpanda-data/operator-enterprise`) + '\n\n'
       doc = helmMarker + doc
       fs.writeFileSync(outFile, doc, 'utf8')
-      if (linkContext) {
-        const { convertDocsLinksInFile, formatDocsLinkReport } = require('../cli-utils/docs-links-to-xrefs.js')
-        console.log(formatDocsLinkReport(convertDocsLinksInFile(outFile, linkContext), outFile, linkContext))
-      }
+      written.push(outFile)
 
       console.log(`Done: Wrote ${outFile}`)
     }
 
     if (tmpClone) fs.rmSync(tmpClone, { recursive: true, force: true })
+
+    // The catalog is built after every chart page is written, so a URL to a
+    // section this run added, or to a chart page written later in the loop,
+    // resolves on the first run.
+    if (docsRoot) {
+      const { buildDocsResolverContext, describeResolverContext, convertDocsLinksInFile, formatDocsLinkReport } =
+        require('../cli-utils/docs-links-to-xrefs.js')
+      let linkContext
+      try {
+        linkContext = await buildDocsResolverContext(docsRoot, { lenders })
+      } catch (err) {
+        console.error(`Error: Cannot map docs URLs to xrefs: ${err.message}. The chart pages were written with their docs URLs left as written.`)
+        process.exit(1)
+      }
+      console.log(describeResolverContext(linkContext, docsRoot))
+      for (const outFile of written) {
+        console.log(formatDocsLinkReport(convertDocsLinksInFile(outFile, linkContext), outFile, linkContext))
+      }
+    }
   })
 
 /**
