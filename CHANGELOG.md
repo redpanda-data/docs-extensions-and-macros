@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.76.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.75.1...v5.76.0) (2026-12-18)
+
+
+### Features
+
+* **doc-strings-review:** one review per PR, one comment per issue ([#489](https://github.com/redpanda-data/docs-extensions-and-macros/issues/489)) ([af70005](https://github.com/redpanda-data/docs-extensions-and-macros/commit/af7000542a3418c92ce9127722259a1e6bc1bb87))
+
 ## [5.75.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.75.0...v5.75.1) (2026-12-17)
 
 
