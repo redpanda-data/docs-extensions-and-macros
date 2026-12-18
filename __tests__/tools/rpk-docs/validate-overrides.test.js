@@ -134,54 +134,37 @@ describe('validate-overrides', () => {
       expect(result.errors[0].message).toContain('Cannot resolve $ref')
     })
 
-    it('should validate $refs array', () => {
+    // The rpk-overrides.json shape: rpk topic create pulled common-kafka-flags
+    // in with a command-level $refs, which never applied any flag text.
+    it('should error on a command-level $refs', () => {
       const overrides = {
         definitions: {
-          'def1': {},
-          'def2': {}
-        },
-        commands: {
-          'rpk test': {
-            '$refs': ['#/definitions/def1', '#/definitions/def2']
-          }
-        }
-      }
-
-      const result = validateReferences(overrides)
-      expect(result.valid).toBe(true)
-    })
-
-    it('should allow same definition referenced multiple times in $refs array', () => {
-      const overrides = {
-        definitions: {
-          'common-flags': {
-            verbose: { description: 'Enable verbose output' }
+          'common-kafka-flags': {
+            brokers: { description: 'Comma-separated list of broker addresses in the format `host:port`.' }
           }
         },
         commands: {
-          'rpk topic': {
-            '$refs': ['#/definitions/common-flags', '#/definitions/common-flags']
-          }
-        }
-      }
-
-      const result = validateReferences(overrides)
-      // Should NOT be flagged as a cycle - same definition used twice is valid
-      expect(result.valid).toBe(true)
-    })
-
-    it('should error for non-array $refs', () => {
-      const overrides = {
-        commands: {
-          'rpk test': {
-            '$refs': '#/definitions/test' // Should be array
+          'rpk topic create': {
+            '$refs': ['#/definitions/common-kafka-flags']
           }
         }
       }
 
       const result = validateReferences(overrides)
       expect(result.valid).toBe(false)
-      expect(result.errors[0].message).toContain('must be an array')
+      expect(result.errors.map(e => e.message)).toEqual([
+        expect.stringContaining('$refs is not supported'),
+        expect.stringContaining('Definition "common-kafka-flags" is not reached by any $ref')
+      ])
+      expect(result.errors[0].context).toBe('commands.rpk topic create.$refs')
+    })
+
+    it('should not flag a definition that a $ref reaches by a deeper pointer', () => {
+      const overrides = {
+        definitions: { 'common-flags': { regex: { description: 'Use RE2.' } } },
+        commands: { 'rpk topic delete': { flags: { regex: { '$ref': '#/definitions/common-flags/regex' } } } }
+      }
+      expect(validateReferences(overrides).valid).toBe(true)
     })
   })
 
@@ -418,10 +401,16 @@ describe('validate-overrides', () => {
       expect(result.warnings).toHaveLength(0)
     })
 
+    it('should accept dotted plugin flag names', () => {
+      // rpk ai llm-provider create has --openai-config.api-key-ref
+      const result = validateFlags({ flags: { 'openai-config.api-key-ref': { description: 'Test' } } }, 'test')
+      expect(result.warnings).toHaveLength(0)
+    })
+
     it('should warn for unusual flag name format', () => {
       const override = {
         flags: {
-          'log.level': { description: 'Test' } // Dot in name
+          '--log level': { description: 'Test' }
         }
       }
 
