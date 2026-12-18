@@ -647,13 +647,12 @@ function classifyCommandEntry (commandName, entry, ctx) {
       continue
     }
 
-    if (field === '$refs' && Array.isArray(value) && value.length > 0 &&
-      value.every((ref) => ctx.deadDefinitions.has(String(ref).replace(/^#\/definitions\//, '')))) {
+    if (field === '$refs') {
       rows.push({
         name: commandName,
         field,
         class: CLASSES.REVIEW,
-        note: 'Dead override: every definition these $refs reach is dead (see the definitions/* rows), so they apply nothing. Delete them together with the definitions; a $refs entry left pointing at a deleted definition logs an error on every generate run.'
+        note: 'Dead override: the generator does not support a command-level $refs, so it applies nothing, and validate-overrides reports it as an error. Delete them together with any definition only $refs reached (see the definitions/* rows).'
       })
       continue
     }
@@ -759,11 +758,9 @@ function audit ({ overridesPath, extractedPath, locationsPath }) {
   generator.registerKnownCommandPaths(flat.map((c) => c.path))
   const protectedPlugins = generator.detectProtectedPlugins(flat)
 
-  // Shared flag definitions. resolveReferences merges a command-level $refs
-  // target at the top level of the command entry (for example
-  // commands['rpk topic create'].brokers), but mergeCommandOverrides reads
-  // only the entry's `flags` object, so that text never reaches a page. A
-  // definition is live only when something points at it with a $ref.
+  // Shared flag definitions. The generator does not support a command-level
+  // $refs (it never applied anything), so a definition is live only when
+  // something points at it with a $ref.
   const overridesJson = JSON.stringify(overridesDoc)
   const definitions = overridesDoc.definitions && typeof overridesDoc.definitions === 'object' ? overridesDoc.definitions : {}
   const reachedByRef = (defName, flagName) =>
@@ -811,7 +808,7 @@ function audit ({ overridesPath, extractedPath, locationsPath }) {
           }
           row.note = live
             ? 'Shared flag definition referenced through $ref; docs-layer structure.'
-            : `Dead override: shared flag definition referenced by ${refs.length} command(s) via $refs, which resolveReferences merges at the top level of the command entry, not into its flags, so the generator never applies this text. ` +
+            : `Dead override: shared flag definition referenced by ${refs.length} command(s) via $refs, which the generator does not support, so it never applies this text. ` +
               (withFlag.length === 0
                 ? `No referencing command has --${flagName} in raw_tree: delete the definition and the $refs entries that point to it.`
                 : `Move it into the flags of the referencing commands that have --${flagName} (${withFlag.join(', ')}), then delete the definition and its $refs entries.`)
