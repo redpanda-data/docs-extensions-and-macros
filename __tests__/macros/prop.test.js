@@ -234,6 +234,15 @@ describe('prop macro', () => {
       warn.mockRestore()
     })
 
+    test('suggests names the same way the rpk and Connect macros do, catching a dropped letter', () => {
+      const warn = jest.spyOn(require('@antora/logger')(), 'warn').mockImplementation(() => {})
+      convert('prop:admn[]', { catalog: fakeCatalog() })
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Did you mean: admin?'))
+      convert('propval:admn[type]', { catalog: fakeCatalog() })
+      expect(warn.mock.calls.some(([m]) => String(m).includes('propval:admn[type]') && String(m).includes('Did you mean: admin?'))).toBe(true)
+      warn.mockRestore()
+    })
+
     test('fails the conversion in error mode', () => {
       expect(() => convert('prop:not_a_property[]', {
         catalog: fakeCatalog(),
@@ -258,6 +267,72 @@ describe('prop macro', () => {
       expect(html).toContain('data-property-name="fips_mode"')
       expect(html).not.toContain('href')
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('no reference page in this component'))
+    })
+
+    describe('deprecated properties', () => {
+      const DEPRECATED_JSON = JSON.stringify({
+        properties: {
+          cloud_topics_enabled: { name: 'cloud_topics_enabled', config_scope: 'cluster', cloud_supported: false, is_deprecated: true },
+          admin: { name: 'admin', config_scope: 'broker', cloud_supported: false },
+        },
+      })
+      const deprecationWarnings = (warn) => warn.mock.calls.filter(([m]) => String(m).includes('is deprecated in'))
+
+      test('every mention warns and still renders as written, with or without link=true', () => {
+        const warn = jest.spyOn(require('@antora/logger')(), 'warn').mockImplementation(() => {})
+        const plain = convert('prop:cloud_topics_enabled[]', { catalog: fakeCatalog({ json: DEPRECATED_JSON }) })
+        expect(plain).toContain('data-property-name="cloud_topics_enabled"')
+        expect(deprecationWarnings(warn)).toHaveLength(1)
+        expect(deprecationWarnings(warn)[0][0]).toContain('prop:cloud_topics_enabled[] in modules/manage/pages/example.adoc')
+        const linked = convert('prop:cloud_topics_enabled[link=true]', { catalog: fakeCatalog({ json: DEPRECATED_JSON }) })
+        expect(linked).not.toContain('href')
+        expect(deprecationWarnings(warn)).toHaveLength(2)
+        expect(deprecationWarnings(warn)[1][0]).toContain('without a link')
+        // One warning per mention: the unpublished-property warning is not added on top
+        expect(warn.mock.calls.some(([m]) => String(m).includes('no reference page in this component'))).toBe(false)
+        warn.mockRestore()
+      })
+
+      test('never fails the build, even in error mode, and is silent in off mode', () => {
+        const warn = jest.spyOn(require('@antora/logger')(), 'warn').mockImplementation(() => {})
+        expect(() => convert('prop:cloud_topics_enabled[]', { catalog: fakeCatalog({ json: DEPRECATED_JSON }), attributes: { 'property-validate': 'error' } })).not.toThrow()
+        expect(deprecationWarnings(warn)).toHaveLength(1)
+        convert('prop:cloud_topics_enabled[]', { catalog: fakeCatalog({ json: DEPRECATED_JSON }), attributes: { 'property-validate': 'off' } })
+        expect(deprecationWarnings(warn)).toHaveLength(1)
+        warn.mockRestore()
+      })
+
+      test('deprecated=ok renders the same, with no deprecation warning, for prop: and propval:', () => {
+        const warn = jest.spyOn(require('@antora/logger')(), 'warn').mockImplementation(() => {})
+        const catalog = () => fakeCatalog({ json: DEPRECATED_JSON })
+        const expected = convert('prop:cloud_topics_enabled[]', { catalog: catalog() })
+        expect(convert('prop:cloud_topics_enabled[deprecated=ok]', { catalog: catalog() })).toBe(expected)
+        expect(convert('prop:cloud_topics_enabled[link=true,deprecated=ok]', { catalog: catalog() })).not.toContain('href')
+        warn.mockClear()
+        convert('prop:cloud_topics_enabled[deprecated=ok]', { catalog: catalog() })
+        convert('prop:cloud_topics_enabled[link=true,deprecated=ok]', { catalog: catalog() })
+        convert('propval:cloud_topics_enabled[scope,deprecated=ok]', { catalog: catalog() })
+        expect(deprecationWarnings(warn)).toHaveLength(0)
+        convert('prop:cloud_topics_enabled[deprecated=yes]', { catalog: catalog() })
+        expect(deprecationWarnings(warn)).toHaveLength(1)
+        warn.mockRestore()
+      })
+
+      test('with page=, the link renders and the warning does not say it renders without one', () => {
+        const warn = jest.spyOn(require('@antora/logger')(), 'warn').mockImplementation(() => {})
+        const html = convert('prop:cloud_topics_enabled[link=true,page=properties/deprecated]', { catalog: fakeCatalog({ json: DEPRECATED_JSON }) })
+        expect(html).toContain('href')
+        expect(deprecationWarnings(warn)).toHaveLength(1)
+        expect(deprecationWarnings(warn)[0][0]).not.toContain('without a link')
+        warn.mockRestore()
+      })
+
+      test('a current property does not warn', () => {
+        const warn = jest.spyOn(require('@antora/logger')(), 'warn').mockImplementation(() => {})
+        convert('prop:admin[]', { catalog: fakeCatalog({ json: DEPRECATED_JSON }) })
+        expect(deprecationWarnings(warn)).toHaveLength(0)
+        warn.mockRestore()
+      })
     })
 
     test('supports dotted topic property names', () => {
@@ -491,6 +566,51 @@ describe('prop macro', () => {
       expect(html).toContain('<code>iceberg_enabled</code>')
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('found only prerelease property data'))
       expect(warn).toHaveBeenCalledWith(expect.stringContaining('v26.3.1-rc1'))
+    })
+  })
+
+  describe('Enterprise properties', () => {
+    const json = JSON.stringify({
+      properties: {
+        audit_enabled: { name: 'audit_enabled', config_scope: 'cluster', cloud_supported: true, is_enterprise: true },
+        iceberg_enabled: { name: 'iceberg_enabled', config_scope: 'cluster', cloud_supported: true, is_enterprise: false },
+      },
+    })
+    const marker = '<span class="enterprise-feature-marker visually-hidden"> (Enterprise)</span>'
+
+    test('buildPropContent puts the hidden Enterprise text after the code, not inside it', () => {
+      const html = buildPropContent({ name: 'audit_enabled', role: 'property-ref', enterprise: true })
+      expect(html).toBe(`<code class="property-ref is-enterprise-property" data-property-name="audit_enabled">audit_enabled</code>${marker}`)
+    })
+
+    test('an Enterprise property says Enterprise in the HTML text', () => {
+      const html = convert('Set prop:audit_enabled[].', { catalog: fakeCatalog({ json }) })
+      expect(html).toContain(`class="property-ref is-enterprise-property"`)
+      expect(html).toContain(`>audit_enabled</code>${marker}`)
+    })
+
+    test('a linked Enterprise property keeps the marker outside the link and the code', () => {
+      const html = convert('prop:audit_enabled[link=true,page=properties/cluster-properties]', { catalog: fakeCatalog({ json }) })
+      expect(html).toMatch(/<code class="property-ref is-enterprise-property"[^>]*><a [^>]*>audit_enabled<\/a><\/code><span class="enterprise-feature-marker visually-hidden"> \(Enterprise\)<\/span>/)
+    })
+
+    test('a property without is_enterprise gets no marker', () => {
+      const html = convert('prop:iceberg_enabled[]', { catalog: fakeCatalog({ json }) })
+      expect(html).not.toContain('enterprise-feature-marker')
+      expect(html).not.toContain('is-enterprise-property')
+    })
+
+    test('a Cloud page never marks Enterprise, like the enterprise: macro', () => {
+      const catalog = catalogOf([propertiesAttachment('streaming', 'current', 'v26.2.1', json)], CLOUD)
+      const html = convert('prop:audit_enabled[]', { catalog, component: 'cloud-data-platform', version: '', attributes: { 'env-cloud': '' } })
+      expect(html).toContain('data-property-name="audit_enabled"')
+      expect(html).not.toContain('enterprise-feature-marker')
+      expect(html).not.toContain('is-enterprise-property')
+    })
+
+    test('env-cloud: false is not a Cloud page', () => {
+      const html = convert('prop:audit_enabled[]', { catalog: fakeCatalog({ json }), attributes: { 'env-cloud': 'false' } })
+      expect(html).toContain(marker)
     })
   })
 
@@ -1180,10 +1300,11 @@ describe('prop macro', () => {
       const blockMacro = jest.fn()
       register({ inlineMacro, blockMacro })
       // One registration each: prop:, propval:, rpkval:, connectval:,
-      // rpkcmd:, connect:, blobl: and bloblval:, and the block forms
-      // propval::, rpkval::, connectval:: and bloblval::.
-      expect(inlineMacro).toHaveBeenCalledTimes(8)
-      expect(blockMacro).toHaveBeenCalledTimes(4)
+      // rpkcmd:, connect:, blobl:, bloblval:, opflag:, opflagval:, metric: and
+      // metricval:, and the block forms propval::, rpkval::, connectval::,
+      // bloblval:: and metricval::.
+      expect(inlineMacro).toHaveBeenCalledTimes(12)
+      expect(blockMacro).toHaveBeenCalledTimes(5)
     })
   })
 })

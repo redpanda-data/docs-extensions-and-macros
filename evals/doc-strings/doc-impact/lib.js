@@ -20,6 +20,7 @@ const YAML = require('yaml')
 const WORKFLOW_PATH = path.join(__dirname, '..', '..', '..', '.github', 'workflows', 'doc-strings-review.yml')
 const REVIEW_STEP = 'Claude review with suggestions'
 const DIFF_STEP = 'Save the source diff for the review'
+const WATCHED_STEP = 'Collect changes under the watched paths'
 const DISPATCH_STEP = 'Dispatch doc-impact'
 const MCP_SERVER = 'redpanda-docs'
 
@@ -46,7 +47,10 @@ function loadWorkflow (workflowPath = WORKFLOW_PATH) {
   const prompt = review.with && review.with.prompt
   const claudeArgs = review.with && review.with.claude_args
   if (!prompt || !claudeArgs) throw new Error(`"${REVIEW_STEP}" has no prompt or claude_args`)
-  return { prompt, claudeArgs, diffScript: find(DIFF_STEP).run, dispatchScript: find(DISPATCH_STEP).run }
+  // The watched-paths step is newer than the eval; a workflow without it
+  // (an older base in a comparison) just has no watched changes.
+  const watched = steps.find((s) => s.name === WATCHED_STEP)
+  return { prompt, claudeArgs, diffScript: find(DIFF_STEP).run, dispatchScript: find(DISPATCH_STEP).run, watchedScript: watched ? watched.run : null }
 }
 
 /**

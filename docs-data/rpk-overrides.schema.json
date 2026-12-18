@@ -133,6 +133,13 @@
           "type": "string",
           "description": "Content to append to the auto-generated description instead of replacing it."
         },
+        "tableHeaders": {
+          "type": "array",
+          "items": { "type": "string" },
+          "minItems": 2,
+          "maxItems": 2,
+          "description": "Column names for the two-column tables built from the indented lists in this command's main description (not its sections), for example [\"Coding agent\", \"What init adds\"]. Set it when the first column is not a value: the table then uses these names instead of Value and Description, and its first column is not monospace."
+        },
         "descriptionScope": {
           "type": "string",
           "enum": ["cloud", "self-hosted", "both"],
@@ -147,7 +154,7 @@
         },
         "$refs": {
           "type": "array",
-          "description": "Array of $ref paths to merge into this command (e.g., ['#/definitions/common-kafka-flags'])",
+          "description": "Not supported. The generator ignores it and validate-overrides reports it as an error. To share flag text, put a $ref on the flag itself (flags.<name>.$ref).",
           "items": {
             "type": "string"
           }
