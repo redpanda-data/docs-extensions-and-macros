@@ -1,5 +1,24 @@
 # Changelog
 
+## [5.75.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.75.0...v5.75.1) (2026-12-17)
+
+
+### Bug fixes
+
+* **helm-spec:** convert docs URLs to xrefs against the docs checkout ([#601](https://github.com/redpanda-data/docs-extensions-and-macros/issues/601)) ([d4992f4](https://github.com/redpanda-data/docs-extensions-and-macros/commit/d4992f41388e605052874368fca669e089f8c266))
+
+## [5.75.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.74.0...v5.75.0) (2026-12-16)
+
+
+### Features
+
+* add property catalog macro and reference page filter bar ([#512](https://github.com/redpanda-data/docs-extensions-and-macros/issues/512)) ([e42c655](https://github.com/redpanda-data/docs-extensions-and-macros/commit/e42c6556cea94271b18a27e7836f92302afac909))
+
+
+### Bug fixes
+
+* **docs-pr-review:** pin claude-skill to [#587](https://github.com/redpanda-data/docs-extensions-and-macros/issues/587)'s merge SHA ([#600](https://github.com/redpanda-data/docs-extensions-and-macros/issues/600)) ([877e279](https://github.com/redpanda-data/docs-extensions-and-macros/commit/877e2795f64c23a38489ad56cadfcc4c2ac3eea9))
+
 ## [5.74.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.73.0...v5.74.0) (2026-12-14)
 
 
