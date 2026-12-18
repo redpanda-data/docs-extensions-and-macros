@@ -308,6 +308,12 @@ describe('enumerations', () => {
       .toBe('storage mode (one of `disabled`, `write_only`, `read_only`, `full`, `read_replica`)')
   })
 
+  test('ends the enumeration at the item after "or" or "and"', () => {
+    // rpk ai auditlog list --order-by, rpk ai 0.2.152
+    expect(formatDescription('Sort by one field, such as outcome, resource_count or denied_resource_count, with an optional asc or desc suffix', null))
+      .toBe('Sort by one field, such as `outcome`, `resource_count` or `denied_resource_count`, with an optional asc or desc suffix')
+  })
+
   // rpk redpanda tune
   test('sets every item of a one-word bullet list as code', () => {
     const out = formatDescription('Available tuners:\n\n  - all.\n  - aio_events\n  - clocksource\n  - disk_irq\n  - fstrim', null)
