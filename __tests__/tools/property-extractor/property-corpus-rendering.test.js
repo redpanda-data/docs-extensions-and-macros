@@ -271,9 +271,9 @@ describe('declared includes and glossary terms over the live corpus', () => {
 describe('declared links over the live corpus', () => {
   it('applies every declared link and leaves none unmatched', () => {
     const corpus = buildCorpus(OVERRIDES);
-    // A links-only override with none of description, example or an
-    // admonition of its own applies its links to the property's source
-    // description. The snapshot keeps exactly those descriptions
+    // An override with links and no description of its own applies its
+    // links to the property's source description. The snapshot keeps
+    // exactly those descriptions
     // (.github/scripts/derive-property-snapshot.js decides from the
     // overrides file), so every declared link has prose to match here.
     // Silently excluding a property with no prose at all would let a
