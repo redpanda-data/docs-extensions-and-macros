@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.76.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.76.0...v5.76.1) (2026-12-21)
+
+
+### Reusable workflows and CI
+
+* remove the Owner Merge caller ([#603](https://github.com/redpanda-data/docs-extensions-and-macros/issues/603)) ([951d575](https://github.com/redpanda-data/docs-extensions-and-macros/commit/951d575ac4981479f9253a96c72e1feb6d498b59))
+
 ## [5.76.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.75.1...v5.76.0) (2026-12-18)
 
 
