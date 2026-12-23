@@ -30,7 +30,7 @@ display help for command
 * `install-test-dependencies` - Install packages for doc test workflows
 * `get-redpanda-version` - Print the latest Redpanda version
 * `get-console-version` - Print the latest Console version
-* `get-connect-version` - Print the latest Redpanda Connect version
+* `get-connect-version` - Print the highest stable Redpanda Connect version
 * `get-antora-value` - Read a value from antora.yml by dot-path (e.g., asciidoc.attributes.latest-redpanda-tag)
 * `set-antora-value` - Set a value in antora.yml by dot-path (e.g., asciidoc.attributes.latest-rpk-version)
 * `link-readme` - Symlink a README.adoc into docs/modules/<module>/pages/
@@ -213,7 +213,7 @@ echo "image: redpandadata/console:$CONSOLE_VERSION"
 
 == get-connect-version
 
-Fetches the latest Redpanda Connect release from GitHub and prints it as a CONNECT_VERSION= line (for example "CONNECT_VERSION=4.110.0"). The version has no leading "v". That is the form `generate update-connect-version` writes to the latest-connect-version attribute.
+Fetches the highest stable Redpanda Connect release from GitHub and prints it as a CONNECT_VERSION= line (for example "CONNECT_VERSION=4.110.0"). The version has no leading "v". That is the form `generate update-connect-version` writes to the latest-connect-version attribute.
 
 *Why use it:*
 
@@ -235,7 +235,7 @@ display help for command
 
 [,bash]
 ----
-# Get the latest Connect version
+# Get the highest stable Connect version
 npx doc-tools get-connect-version
 # Output: CONNECT_VERSION=4.110.0
 

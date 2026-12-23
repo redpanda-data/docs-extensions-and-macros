@@ -198,7 +198,7 @@ programCli
  * get-connect-version
  *
  * @description
- * Fetches the latest Redpanda Connect release from GitHub and prints it as a
+ * Fetches the highest stable Redpanda Connect release from GitHub and prints it as a
  * CONNECT_VERSION= line (for example "CONNECT_VERSION=4.110.0"). The version has no
  * leading "v". That is the form `generate update-connect-version` writes to the
  * latest-connect-version attribute.
@@ -209,7 +209,7 @@ programCli
  * antora.yml, can read it from this command instead of calling the GitHub API themselves.
  *
  * @example
- * # Get the latest Connect version
+ * # Get the highest stable Connect version
  * npx doc-tools get-connect-version
  * # Output: CONNECT_VERSION=4.110.0
  *
@@ -223,7 +223,7 @@ programCli
  */
 programCli
   .command('get-connect-version')
-  .description('Print the latest Redpanda Connect version')
+  .description('Print the highest stable Redpanda Connect version')
   .action(async () => {
     try {
       await require('../tools/get-connect-version.js')()
