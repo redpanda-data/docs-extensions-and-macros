@@ -568,6 +568,16 @@ describe('doc-strings-review workflow: source diff (executed)', () => {
     expect(review.with.claude_args).toMatch(/--setting-sources user\s/)
   })
 
+  // The prompt is over GitHub's limit for a string that contains an
+  // expression, so the values it needs travel in claude_args.
+  test('the repo and PR number reach the model outside the prompt', () => {
+    const review = stepNamed('Claude review with suggestions')
+    expect(review.with.prompt).not.toContain('${{')
+    expect(review.with.claude_args).toContain(
+      '--append-system-prompt "REPO: ${{ github.repository }}, PR_NUMBER: ${{ github.event.pull_request.number }}"'
+    )
+  })
+
   // Bash output is cut off far below the diff cap, so a large diff only
   // reaches the model in full when it can page through it with Read.
   test('the review can page through a large diff with Read', () => {
