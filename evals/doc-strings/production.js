@@ -5,7 +5,8 @@
  *
  * Everything the model sees comes from .github/workflows/doc-strings-review.yml
  * at this commit: the prompt text of the "Claude review with suggestions"
- * step, its allowed and disallowed tools, and its turn limit. The workspace
+ * step, the system prompt text it appends, its allowed and disallowed tools,
+ * and its turn limit. The workspace
  * gets the same files the workflow writes before that step (lint-findings.json,
  * pr-diff.patch, and the writing standard and terminology the workflow
  * fetches). Because callers pin this workflow by SHA, testing the prompt as it
@@ -20,7 +21,7 @@
  * is a statement about the review, not about what the model wrote.
  *
  * One substitution is forced by running outside Actions: ${{ ... }}
- * expressions in the prompt are filled with fixture values; any expression
+ * expressions in both prompts are filled with fixture values; any expression
  * left unfilled is a HARNESS_ERROR, never a silent blank.
  *
  * A baseline run can load the workflow from another commit (workflowRef),
@@ -104,7 +105,9 @@ function parseClaudeArgs (claudeArgs) {
   }
   const turns = claudeArgs.match(/--max-turns\s+(\d+)/)
   const mcp = claudeArgs.match(/--mcp-config\s+'([^']+)'/)
+  const system = claudeArgs.match(/--append-system-prompt\s+"([^"]*)"/)
   return {
+    appendSystemPrompt: system ? system[1] : null,
     allowed: grab('--allowed-tools'),
     disallowed: grab('--disallowed-tools'),
     maxTurns: turns ? turns[1] : null,
@@ -542,7 +545,8 @@ function runReview ({ repoDir, lint, diff, base, closedKeys = null, model = PROD
   if (!legacy && !base) throw new Error('runReview needs the PR base to build the review the way the workflow does')
   // A repository that doesn't exist, so a model that looks the PR up with
   // `gh pr view` gets an error rather than a real, unrelated PR.
-  const prompt = renderPrompt(editPrompt(step.with.prompt, promptEdits), { repository: 'example-org/doc-strings-eval-fixture', prNumber: 1, committableSuggestions }, { withoutStandards })
+  const values = { repository: 'example-org/doc-strings-eval-fixture', prNumber: 1, committableSuggestions }
+  const prompt = renderPrompt(editPrompt(step.with.prompt, promptEdits), values, { withoutStandards })
 
   fs.writeFileSync(path.join(repoDir, 'lint-findings.json'), JSON.stringify(lint, null, 2))
   if (diff != null) {
@@ -577,6 +581,9 @@ function runReview ({ repoDir, lint, diff, base, closedKeys = null, model = PROD
     '--disallowed-tools', args.disallowed.join(',')
   ]
   if (args.maxTurns) cli.push('--max-turns', args.maxTurns)
+  // The repo and PR number. A baseline from before they moved out of the
+  // prompt has no such flag.
+  if (args.appendSystemPrompt) cli.push('--append-system-prompt', renderPrompt(args.appendSystemPrompt, values))
 
   const started = Date.now()
   const r = spawnSync('claude', cli, { cwd: repoDir, input: prompt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 })
