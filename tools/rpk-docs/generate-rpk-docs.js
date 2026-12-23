@@ -1713,7 +1713,17 @@ function wrapWholeEnumerations(text, isIdentifierCode) {
   const isCode = item => item.startsWith('`') || item.startsWith('__INLINE_CODE_')
   const wrap = items => items.some(it => isCode(it) && isIdentifierCode(it)) && items.some(it => !isCode(it))
   const out = text.replace(ENUM_RUN_RE, (run, offset, whole) => {
-    const parts = run.split(new RegExp(`(${ENUM_SEP})`))
+    let parts = run.split(new RegExp(`(${ENUM_SEP})`))
+    // The item after "or" or "and" is the last: a word past it, as in
+    // "such as outcome, resource_count or denied_resource_count, with an
+    // optional suffix", starts the sentence again and is not a value.
+    const last = parts.findIndex((part, k) => k % 2 === 1 && /\b(?:or|and)\b/.test(part))
+    let rest = ''
+    if (last !== -1 && last + 2 < parts.length) {
+      rest = parts.slice(last + 2).join('')
+      parts = parts.slice(0, last + 2)
+      if (parts.length < 5) return run
+    }
     const items = parts.filter((_, k) => k % 2 === 0)
     // "or" or "and" at a line end is a separator the next line completes
     if (items.some(it => it === 'or' || it === 'and')) return run
@@ -1725,7 +1735,7 @@ function wrapWholeEnumerations(text, isIdentifierCode) {
     // values"), not a value.
     if (/\b(?:the|a|an|this|that|these|those|its|your|each|every)[ \t]+$/i.test(whole.slice(Math.max(0, offset - 30), offset))) return run
     if (!wrap(items)) return run
-    return parts.map((part, k) => (k % 2 === 0 && !isCode(part) ? `\`${part}\`` : part)).join('')
+    return parts.map((part, k) => (k % 2 === 0 && !isCode(part) ? `\`${part}\`` : part)).join('') + rest
   })
   const lines = out.split('\n')
   for (let i = 0; i < lines.length; i++) {
