@@ -14,16 +14,58 @@ const { decode } = require('html-entities');
 const LLMS_DIRECTIVE_BASE = 'For the complete documentation index, see [llms.txt](/llms.txt)';
 
 /**
+ * Example query used wherever the ask endpoint is advertised.
+ */
+const LLMS_ASK_EXAMPLE_QUERY = 'q=how+do+I+create+a+topic';
+
+/**
+ * Read the optional ask endpoint path from the playbook (`site.keys.llms-ask-path`).
+ * When set, the llms directive and the per-section llms.txt indexes tell agents
+ * they can send a question to this path with a GET request. Returns '' when the
+ * key is unset or isn't a root-relative path.
+ *
+ * @param {object} playbook - Antora playbook
+ * @returns {string} Root-relative path such as '/mcp/ask', or ''
+ */
+function getLlmsAskPath(playbook) {
+  const value = playbook && playbook.site && playbook.site.keys && playbook.site.keys['llms-ask-path'];
+  if (typeof value !== 'string') return '';
+  const path = value.trim().replace(/\/+$/, '');
+  // One leading slash (not a //host reference), and only characters that need
+  // no escaping in a Markdown link destination.
+  return /^\/(?!\/)[A-Za-z0-9._~%\/-]*$/.test(path) ? path : '';
+}
+
+/**
+ * The ask path resolved from the host root of siteUrl, as a browser resolves
+ * the root-relative link in a page: https://x.com/docs + /mcp/ask is
+ * https://x.com/mcp/ask.
+ */
+function askEndpoint(siteUrl, askPath) {
+  try {
+    return new URL(askPath, siteUrl).toString();
+  } catch {
+    return `${siteUrl}${askPath}`;
+  }
+}
+
+/**
  * Format the llms directive blockquote for a page.
+ * The directive stays on one line so LLMS_DIRECTIVE_REGEX can strip it from exports.
  * @param {string} componentName - Optional component name for component-specific link
+ * @param {string} [askPath] - Optional ask endpoint path (see getLlmsAskPath)
  * @returns {string} Formatted markdown blockquote directive
  */
-function formatLlmsDirective(componentName) {
-
+function formatLlmsDirective(componentName, askPath) {
+  let directive = `> ${LLMS_DIRECTIVE_BASE}`;
   if (componentName) {
-    return `> ${LLMS_DIRECTIVE_BASE}. Component-specific: [${componentName}-full.txt](/${componentName}-full.txt)`;
+    directive += `. Component-specific: [${componentName}-full.txt](/${componentName}-full.txt)`;
   }
-  return `> ${LLMS_DIRECTIVE_BASE}`;
+  if (askPath) {
+    const askUrl = `${askPath}?${LLMS_ASK_EXAMPLE_QUERY}`;
+    directive += `. To ask these docs a question, send a GET request with the question in \`q\`: [${askUrl}](${askUrl})`;
+  }
+  return directive;
 }
 
 /**
@@ -58,10 +100,46 @@ const LLMS_DIRECTIVE_REGEX = new RegExp(
 const SOURCE_COMMENT_REGEX = /^<!--\s*(?:Source:|Note for AI:)[\s\S]*?-->\s*/gm;
 
 /**
+ * Regex pattern to match the YAML front matter block that opens a page export.
+ * Anchored to the start of the content, so a thematic break later in the body
+ * is left alone.
+ */
+const FRONTMATTER_REGEX = /^---\r?\n[\s\S]*?\r?\n---\r?\n/;
+
+/**
+ * A fenced code block: an opening fence of three or more backticks or tildes,
+ * closed by a line with at least as many of the same character, or running to
+ * the end of the text when never closed. Any indent is allowed, because a
+ * fence inside a list item is indented with the item's content.
+ */
+const FENCED_BLOCK_REGEX = /^[ \t]*(`{3,}|~{3,})[^\n]*(?:\n[\s\S]*?\n[ \t]*\1[`~]*[ \t]*$|\n[\s\S]*$|$)/gm;
+
+/**
+ * Apply a text transform to every stretch of Markdown that is not inside a
+ * fenced code block. The stretches include the newlines on either side of a
+ * fence, so a transform that collapses blank lines sees them whole.
+ *
+ * @param {string} markdown - Markdown text
+ * @param {Function} transform - Receives a stretch of non-code text, returns its replacement
+ * @returns {string} The Markdown with the transform applied outside fences
+ */
+function transformOutsideFences(markdown, transform) {
+  let out = '';
+  let last = 0;
+  for (const match of markdown.matchAll(FENCED_BLOCK_REGEX)) {
+    out += transform(markdown.slice(last, match.index)) + match[0];
+    last = match.index + match[0].length;
+  }
+  return out + transform(markdown.slice(last));
+}
+
+/**
  * Strip metadata added by convert-to-markdown extension from page content.
  * This removes:
- * 1. HTML comments (source URLs)
- * 2. llms.txt directive blockquotes (redundant in aggregated exports)
+ * 1. The YAML front matter block (the aggregated exports carry their own
+ *    per-page title and URL, and front matter mid-file is just body text)
+ * 2. HTML comments (source URLs)
+ * 3. llms.txt directive blockquotes (redundant in aggregated exports)
  *
  * @param {string|Buffer} content - The markdown content to strip
  * @returns {string} Cleaned markdown content
@@ -69,11 +147,17 @@ const SOURCE_COMMENT_REGEX = /^<!--\s*(?:Source:|Note for AI:)[\s\S]*?-->\s*/gm;
 function stripMarkdownMetadata(content) {
   let text = typeof content === 'string' ? content : content.toString('utf8');
 
+  // Strip the front matter block
+  text = text.replace(FRONTMATTER_REGEX, '');
+
   // Strip HTML comments (source URLs)
   text = text.replace(SOURCE_COMMENT_REGEX, '');
 
   // Strip llms.txt directive blockquotes
   text = text.replace(LLMS_DIRECTIVE_REGEX, '');
+
+  // Close the gaps the removed blocks leave behind, leaving code blocks alone
+  text = transformOutsideFences(text, (prose) => prose.replace(/\n{3,}/g, '\n\n'));
 
   return text.trim();
 }
@@ -270,7 +354,7 @@ function chunkEntries(entries, overhead, maxChars) {
  * @returns {Array<{path: string, url: string, title: string, component: string,
  *   version: string, isLatest: boolean, pageCount: number, contents: string}>}
  */
-function buildPageIndexes({ pages, components, siteUrl, toMarkdownUrl, maxChars = MAX_INDEX_CHARS }) {
+function buildPageIndexes({ pages, components, siteUrl, toMarkdownUrl, askPath = '', maxChars = MAX_INDEX_CHARS }) {
   const componentsByName = new Map((components || []).map((c) => [c.name, c]));
   const groups = new Map();
 
@@ -320,6 +404,9 @@ function buildPageIndexes({ pages, components, siteUrl, toMarkdownUrl, maxChars 
         lines.push(`This is version ${displayVersion}. The latest version is ${latest.displayVersion || latest.version}.`);
       }
       lines.push(`For the full documentation index, see ${siteUrl}/llms.txt`);
+      if (askPath) {
+        lines.push(`To ask these docs a question, send a GET request with the question in \`q\`: ${askEndpoint(siteUrl, askPath)}?${LLMS_ASK_EXAMPLE_QUERY}`);
+      }
       return lines;
     };
 
@@ -436,10 +523,13 @@ module.exports = {
   LLMS_DIRECTIVE_BASE,
   LLMS_DIRECTIVE_REGEX,
   SOURCE_COMMENT_REGEX,
+  FRONTMATTER_REGEX,
   MAX_INDEX_CHARS,
   formatLlmsDirective,
+  getLlmsAskPath,
   linkDestination,
   stripMarkdownMetadata,
+  transformOutsideFences,
   componentsWithExports,
   buildPageIndexes,
   renderPageIndexSection,

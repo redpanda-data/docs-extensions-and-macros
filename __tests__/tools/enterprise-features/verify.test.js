@@ -214,6 +214,24 @@ features:
     expect(messages).not.toMatch(/'C' has since/)
   })
 
+  test('in-table must be a boolean', () => {
+    const yaml = `features:
+  - name: A
+    scope: redpanda
+    in-table: 'false'
+    description: x
+    source: {kind: manual, value: ok}
+  - name: B
+    scope: redpanda
+    in-table: false
+    description: x
+    source: {kind: manual, value: ok}
+`
+    const messages = lintRegistry(yaml).findings.map((f) => f.message).join('\n')
+    expect(messages).toMatch(/'A' has in-table 'false', which must be true or false/)
+    expect(messages).not.toMatch(/'B' has in-table/)
+  })
+
   test('a new core enum value is reported as needs-human', () => {
     const { features } = lintRegistry(REGISTRY)
     const findings = checkCoreEnum(features, ['audit_logging', 'cloud_storage', 'partition_auto_balancing_continuous', 'fips', 'quantum_topics'])
@@ -296,6 +314,82 @@ features:
     expect(partial).toContain('xref:manage:remote-read-replicas.adoc[Remote Read Replicas]')
     expect(partial.indexOf('audit_logging')).toBeLessThan(partial.indexOf('cloud_storage'))
     expect(partial).toContain('| fips')
+  })
+
+  test('a manual entry that claims an unnamed property gate needs a human', () => {
+    const registry = REGISTRY + `  - name: Fetch Read Coalescing
+    scope: redpanda
+    description: |
+      Shares reads.
+    source:
+      kind: manual
+      value: Gated by an enterprise-wrapped cluster property.
+`
+    const { findings } = runChecks({ registryYaml: registry, configurationHeader: CONFIGURATION_HEADER })
+    expect(findings.filter((f) => f.check === 'manual-property')).toEqual([
+      expect.objectContaining({ level: 'needs-human', message: expect.stringContaining("'Fetch Read Coalescing'") }),
+    ])
+  })
+
+  test('a manual entry whose gating property is a plain property is an error', () => {
+    const registry = REGISTRY + `  - name: Plain Gate
+    scope: redpanda
+    description: |
+      Plain.
+    source:
+      kind: manual
+      value: Enforced at topic creation.
+    gating-property: not_enterprise
+`
+    const { findings } = runChecks({ registryYaml: registry, configurationHeader: CONFIGURATION_HEADER })
+    expect(findings.filter((f) => f.check === 'manual-property')).toEqual([
+      expect.objectContaining({ level: 'error', message: expect.stringContaining("'not_enterprise'") }),
+    ])
+  })
+
+  test('manual entries with a wrapped gate, no property claim, or another scope pass', () => {
+    const registry = REGISTRY + `  - name: Wrapped Gate
+    scope: redpanda
+    description: |
+      Wrapped.
+    source:
+      kind: manual
+      value: Enforced on the property.
+    gating-property: audit_enabled
+  - name: Cloud Topics
+    scope: redpanda
+    description: |
+      Topics.
+    source:
+      kind: manual
+      value: License-enforced at creation.
+  - name: Console Thing
+    scope: console
+    description: |
+      Console.
+    source:
+      kind: manual
+      value: Enforced by the Console license service on a property.
+`
+    const { findings } = runChecks({ registryYaml: registry, configurationHeader: CONFIGURATION_HEADER })
+    expect(findings.filter((f) => f.check === 'manual-property')).toEqual([])
+  })
+
+  // The table filter drops in-table: false entries, but the mapping must not:
+  // keeping the cluster_cores_over_limit row is why such an entry exists.
+  test('buildMappingPartial keeps an entry marked in-table: false', () => {
+    const yaml = `features:
+  - name: Community Edition Core Limit
+    scope: redpanda
+    xref: get-started:licensing/core-limit.adoc
+    in-table: false
+    description: x
+    source: {kind: core-enum, value: cluster_cores_over_limit}
+`
+    const { features } = lintRegistry(yaml)
+    const partial = buildMappingPartial(features, ['cluster_cores_over_limit'])
+    expect(partial).toContain('| cluster_cores_over_limit')
+    expect(partial).toContain('xref:get-started:licensing/core-limit.adoc[Community Edition Core Limit]')
   })
 
   test('runChecks skips missing sources with info findings only', () => {

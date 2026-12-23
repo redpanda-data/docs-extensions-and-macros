@@ -101,6 +101,23 @@ describe('buildPageIndexes', () => {
     page('connect', 'master', '/connect/guides/bloblang/', 'Bloblang'),
   ]
 
+  it('names the ask endpoint in section indexes only when configured', () => {
+    const withAsk = buildPageIndexes({ pages, components, siteUrl, toMarkdownUrl, askPath: '/mcp/ask' })
+    const without = buildPageIndexes({ pages, components, siteUrl, toMarkdownUrl })
+    expect(withAsk.length).toBeGreaterThan(0)
+    withAsk.forEach((index) => expect(index.contents).toContain('https://docs.example.com/mcp/ask?q=how+do+I+create+a+topic'))
+    without.forEach((index) => expect(index.contents).not.toContain('/mcp/ask'))
+  })
+
+  it('resolves the ask endpoint from the host root when the site URL has a path', () => {
+    const indexes = buildPageIndexes({ pages, components, siteUrl: 'https://docs.example.com/docs', toMarkdownUrl, askPath: '/mcp/ask' })
+    expect(indexes.length).toBeGreaterThan(0)
+    indexes.forEach((index) => {
+      expect(index.contents).toContain('send a GET request with the question in `q`: https://docs.example.com/mcp/ask?q=')
+      expect(index.contents).not.toContain('/docs/mcp/ask')
+    })
+  })
+
   it('derives the version root from the module and relative path, even when every page shares a deeper directory', () => {
     const only = [page('streaming', '26.1', '/streaming/26.1/manage/tiered-storage/', 'Tiered Storage')]
     const [index] = buildPageIndexes({ pages: only, components, siteUrl, toMarkdownUrl })
@@ -236,6 +253,23 @@ describe('stripMarkdownMetadata', () => {
   it('still strips the root-relative directive', () => {
     expect(stripMarkdownMetadata(`${formatLlmsDirective('streaming')}\n\nBody`)).toBe('Body')
   })
+
+  it('strips the front matter block that opens a page export', () => {
+    const page = `---\ntitle: Tiered Storage\ndescription: a --- b\n---\n\n# Tiered Storage\n\n${formatLlmsDirective('streaming')}\n\n<!-- Source: https://docs.example.com/x.md -->\n\nBody`
+    expect(stripMarkdownMetadata(page)).toBe('# Tiered Storage\n\nBody')
+  })
+
+  it('does not collapse blank lines inside a fenced code block', () => {
+    expect(stripMarkdownMetadata('---\ntitle: x\n---\n\n\n\n```\na\n\n\n\nb\n```\n\n\n\nafter')).toBe('```\na\n\n\n\nb\n```\n\nafter')
+  })
+
+  it('does not collapse blank lines in a fenced code block inside a list item', () => {
+    expect(stripMarkdownMetadata('- step\n\n    ```\n    a\n\n\n\n    b\n    ```\n')).toBe('- step\n\n    ```\n    a\n\n\n\n    b\n    ```')
+  })
+
+  it('leaves a thematic break inside the body alone', () => {
+    expect(stripMarkdownMetadata('# Title\n\nabove\n\n---\n\nbelow')).toBe('# Title\n\nabove\n\n---\n\nbelow')
+  })
 })
 
 describe('unlinkSelfReferences', () => {
@@ -251,4 +285,39 @@ describe('unlinkSelfReferences', () => {
     const text = '[full](https://docs.example.com/llms-full.txt) [index](https://docs.example.com/streaming/current/llms.txt)'
     expect(unlinkSelfReferences(text, siteUrl)).toBe(text)
   })
+})
+
+describe('llms ask endpoint', () => {
+  const { formatLlmsDirective, getLlmsAskPath, stripMarkdownMetadata, buildPageIndexes } = require('../../extension-utils/llms-utils')
+
+  it('reads a root-relative path from site.keys.llms-ask-path', () => {
+    expect(getLlmsAskPath({ site: { keys: { 'llms-ask-path': '/mcp/ask/' } } })).toBe('/mcp/ask')
+    expect(getLlmsAskPath({ site: { keys: { 'llms-ask-path': 'https://x.test/ask' } } })).toBe('')
+    expect(getLlmsAskPath({ site: { keys: { 'llms-ask-path': '/ask?q=1' } } })).toBe('')
+    // A network-path reference names another host.
+    expect(getLlmsAskPath({ site: { keys: { 'llms-ask-path': '//x.test/ask' } } })).toBe('')
+    // A parenthesis would end the Markdown link destination early.
+    expect(getLlmsAskPath({ site: { keys: { 'llms-ask-path': '/ask(v1)' } } })).toBe('')
+    expect(getLlmsAskPath({ site: {} })).toBe('')
+    expect(getLlmsAskPath(undefined)).toBe('')
+  })
+
+  it('leaves the directive unchanged without an ask path', () => {
+    expect(formatLlmsDirective('streaming', '')).toBe(formatLlmsDirective('streaming'))
+    expect(formatLlmsDirective('streaming')).not.toContain('/mcp/ask')
+  })
+
+  it('adds the ask endpoint to the directive on one line', () => {
+    const directive = formatLlmsDirective('streaming', '/mcp/ask')
+    expect(directive).toContain('[/mcp/ask?q=how+do+I+create+a+topic](/mcp/ask?q=how+do+I+create+a+topic)')
+    expect(directive).not.toContain('\n')
+    expect(formatLlmsDirective('', '/mcp/ask')).toContain('/mcp/ask?q=')
+  })
+
+  it('still strips the directive when it carries the ask endpoint', () => {
+    expect(stripMarkdownMetadata(`${formatLlmsDirective('streaming', '/mcp/ask')}\n\nBody`)).toBe('Body')
+    const absolute = formatLlmsDirective('streaming', '/mcp/ask').replace(/\]\(\//g, '](https://docs.example.com/')
+    expect(stripMarkdownMetadata(`${absolute}\n\nBody`)).toBe('Body')
+  })
+
 })

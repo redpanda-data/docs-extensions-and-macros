@@ -118,6 +118,63 @@ describe('Assert pr_number is empty or a number', () => {
   })
 })
 
+describe('the plugin checkout App token', () => {
+  const smMint = steps.find((s) => s.id === 'plugin_token_sm')
+  const report = steps.find((s) => s.name === "Report the plugin token's source")
+
+  it('gates the Secrets Manager mint on the fetch outcome, not the env context', () => {
+    // redpanda-labs and redpanda-solutions have no fallback, so a gate that
+    // silently skips here is a 404 at the plugin checkout.
+    expect(smMint.if).toBe("steps.app_secret.outcome == 'success'")
+    expect(smMint['continue-on-error']).toBe(true)
+  })
+
+  it('reports the source after both mints and before the checkout', () => {
+    const checkout = steps.find((s) => s.uses && s.uses.startsWith('actions/checkout') && s.with && s.with.path === '.docs-team-standards-plugin')
+    const fallback = steps.find((s) => s.id === 'plugin_token')
+    expect(steps.indexOf(report)).toBeGreaterThan(steps.indexOf(fallback))
+    expect(steps.indexOf(report)).toBeLessThan(steps.indexOf(checkout))
+    expect(report.if).toBeUndefined()
+  })
+
+  it.each([
+    ['Secrets Manager', { SM_TOKEN: 'true', FALLBACK_TOKEN: 'false', SM_MINT: 'success', FALLBACK_MINT: 'skipped' }, /plugin token from Secrets Manager/],
+    ['the fallback', { SM_TOKEN: 'false', FALLBACK_TOKEN: 'true', SM_MINT: 'failure', FALLBACK_MINT: 'success' }, /plugin token from the plugin_app_id fallback \(Secrets Manager mint: failure\)/],
+    ['github.token', { SM_TOKEN: 'false', FALLBACK_TOKEN: 'false', SM_MINT: 'skipped', FALLBACK_MINT: 'skipped' }, /plugin token from github\.token/],
+  ])('names %s as the source', (_label, env, expected) => {
+    const r = execRun(report, { env })
+    expect(r.status).toBe(0)
+    expect(r.all).toMatch(expected)
+  })
+})
+
+describe('the ADP gateway bearer', () => {
+  const mint = steps.find((s) => s.id === 'mint')
+  const mintIndex = steps.indexOf(mint)
+  const BEARER = 'AWS_BEARER_TOKEN_BEDROCK'
+
+  it('is a step output of the mint, never written to $GITHUB_ENV', () => {
+    expect(mint.run).toMatch(/echo "token=\$token" >> "\$GITHUB_OUTPUT"/)
+    for (const s of steps) {
+      expect(s.run || '').not.toMatch(new RegExp(`${BEARER}=[^\\n]*GITHUB_ENV`))
+    }
+  })
+
+  it('reaches only the steps that call the model', () => {
+    // The plugin checkout, setup-node and the npm install (package lifecycle
+    // scripts) run after the mint and must not see it.
+    const given = steps.filter((s) => s.env && Object.prototype.hasOwnProperty.call(s.env, BEARER))
+    expect(given.map((s) => s.name)).toEqual(['Assert the plugin actually loaded', 'Run skill (1 retry, findings-only)'])
+    for (const s of given) {
+      expect(s.env[BEARER]).toBe('${{ steps.mint.outputs.token }}')
+      expect(steps.indexOf(s)).toBeGreaterThan(mintIndex)
+    }
+    const install = steps.find((s) => s.name === 'Install Claude Code CLI and stage the plugin')
+    expect(steps.indexOf(install)).toBeGreaterThan(mintIndex)
+    expect(install.env || {}).not.toHaveProperty(BEARER)
+  })
+})
+
 /**
  * The run step retries once. An attempt counts as done only when the CLI
  * exits 0 AND writes verdict.json: the v26.1.20 release-notes run exited 0
@@ -136,23 +193,33 @@ describe('Run skill retry', () => {
     timeout: 'shift; exec "$@"',
     claude: [
       'n=$(( $(cat count 2>/dev/null || echo 0) + 1 )); echo "$n" > count',
+      'echo "$*" >> args',
+      // What the trace export gave this attempt: every OTEL_ and telemetry
+      // variable, one per line, sorted.
+      'env | grep -E "^(OTEL_|CLAUDE_CODE_ENABLE_TELEMETRY|CLAUDE_CODE_ENHANCED_TELEMETRY_BETA)" | sort > "otel.$n" || true',
       'outcome=$(echo "$PLAN" | cut -d" " -f"$n")',
       '[ "$outcome" = killed ] && exit 124',
-      'echo "{\\"subtype\\":\\"success\\",\\"is_error\\":false,\\"num_turns\\":$n,\\"duration_ms\\":1,\\"result\\":\\"SECRET\\"}"',
+      // With --output-format stream-json the CLI prints one event per line
+      // and ends with the result event. With json it prints that object only.
+      'case " $* " in *" stream-json "*) echo "{\\"type\\":\\"user\\",\\"message\\":{\\"content\\":[{\\"type\\":\\"tool_result\\",\\"is_error\\":true,\\"content\\":\\"REFUSED\\"}]}}" ;; esac',
+      'subtype=success; [ "$outcome" = maxturns ] && subtype=error_max_turns',
+      'echo "{\\"type\\":\\"result\\",\\"subtype\\":\\"$subtype\\",\\"is_error\\":false,\\"num_turns\\":$n,\\"duration_ms\\":1,\\"result\\":\\"SECRET\\"}"',
       'case "$outcome" in',
       '  verdict) echo "{}" > "$OUTPUT_DIR/verdict.json" ;;',
       '  report) echo "notes" > "$OUTPUT_DIR/report.md" ;;',
-      '  fail) exit 1 ;;',
+      '  fail|maxturns) exit 1 ;;',
       '  failreport) echo "notes" > "$OUTPUT_DIR/report.md"; exit 1 ;;',
       'esac'
     ].join('\n')
   }
 
-  function run (plan, timeoutMin = '20') {
+  function run (plan, timeoutMin = '20', extraEnv = {}) {
     return execRun(runStep, {
       stubs,
       files: { 'out/.keep': '' },
       env: {
+        MAX_TURNS: '50',
+        ...extraEnv,
         PLAN: plan,
         OUTPUT_DIR: 'out',
         TIMEOUT_MIN: timeoutMin,
@@ -162,6 +229,102 @@ describe('Run skill retry', () => {
       }
     })
   }
+
+  it('passes the turn limit to every attempt', () => {
+    const r = run('fail verdict', '20', { MAX_TURNS: '50' })
+    expect(r.status).toBe(0)
+    const lines = r.read('args').trim().split('\n')
+    expect(lines).toHaveLength(2)
+    for (const l of lines) expect(l).toMatch(/--max-turns 50(\s|$)/)
+  })
+
+  // claude -p exits 1 at --max-turns, with subtype error_max_turns. A
+  // retry starts from scratch and would spend the same turns again.
+  it('does not retry an attempt that hit the turn limit', () => {
+    const r = run('maxturns verdict')
+    expect(r.status).toBe(0)
+    expect(r.read('count').trim()).toBe('1')
+    expect(r.outputs.claude_failed).toBe('true')
+    expect(r.exists('out/verdict.json')).toBe(false)
+    expect(r.all).toMatch(/hit the 50-turn limit — not retrying/)
+    expect(r.all).not.toMatch(/retrying once/)
+  })
+
+  it('does not retry an attempt that hit the turn limit with trace on', () => {
+    const r = run('maxturns verdict', '20', { TRACE: 'true' })
+    expect(r.read('count').trim()).toBe('1')
+    expect(r.outputs.claude_failed).toBe('true')
+  })
+
+  it('still retries a failed exit that was not the turn limit', () => {
+    expect(run('fail verdict').read('count').trim()).toBe('2')
+  })
+
+  it('defaults to 65 turns', () => {
+    expect(action.inputs.max_turns.default).toBe('65')
+  })
+
+  describe('the ADP trace export', () => {
+    const traced = {
+      ADP_TRACES: 'true',
+      ADP_OTLP_TRACES_ENDPOINT: 'https://otlp.example/v1/traces',
+      TRACE_TASK: 'adoc_review',
+      GITHUB_RUN_ID: '7',
+      GITHUB_REPOSITORY: 'redpanda-data/docs'
+    }
+
+    it('reaches every attempt with traces on, metrics and logs off', () => {
+      const r = run('fail verdict', '20', traced)
+      expect(r.status).toBe(0)
+      for (const n of ['1', '2']) {
+        const vars = r.read(`otel.${n}`)
+        expect(vars).toContain('CLAUDE_CODE_ENABLE_TELEMETRY=1')
+        expect(vars).toContain('CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1')
+        expect(vars).toContain('OTEL_TRACES_EXPORTER=otlp')
+        expect(vars).toContain('OTEL_METRICS_EXPORTER=none')
+        expect(vars).toContain('OTEL_LOGS_EXPORTER=none')
+        expect(vars).toContain('OTEL_EXPORTER_OTLP_TRACES_ENDPOINT=https://otlp.example/v1/traces')
+        expect(vars).toContain('OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Bearer x')
+        expect(vars).toContain('OTEL_RESOURCE_ATTRIBUTES=cicd.pipeline.run.id=7,vcs.repository.name=redpanda-data/docs,cicd.pipeline.task.name=adoc_review')
+      }
+    })
+
+    it('never exports prompts or tool content, even when the job sets the flags', () => {
+      const r = run('verdict', '20', {
+        ...traced,
+        OTEL_LOG_USER_PROMPTS: '1',
+        OTEL_LOG_TOOL_DETAILS: '1',
+        OTEL_LOG_TOOL_CONTENT: '1'
+      })
+      expect(r.status).toBe(0)
+      expect(r.read('otel.1')).not.toMatch(/OTEL_LOG_/)
+    })
+
+    it('keeps the bearer out of claude\'s arguments', () => {
+      const r = run('verdict', '20', traced)
+      expect(r.read('args')).not.toContain('Bearer')
+    })
+
+    it('exports nothing when switched off', () => {
+      const r = run('verdict', '20', { ...traced, ADP_TRACES: 'false' })
+      expect(r.status).toBe(0)
+      expect(r.read('otel.1').trim()).toBe('')
+    })
+
+    it('is on by default, on a CLI that sends the conversation id', () => {
+      expect(action.inputs.adp_traces.default).toBe('true')
+      const [maj, min, patch] = action.inputs.cli_version.default.split('.').map(Number)
+      expect(maj * 1e6 + min * 1e3 + patch).toBeGreaterThanOrEqual(2 * 1e6 + 1 * 1e3 + 303)
+    })
+  })
+
+  it('refuses a turn limit that is not a positive whole number', () => {
+    for (const bad of ['', '0', '50 --foo', 'abc']) {
+      const r = run('verdict', '20', { MAX_TURNS: bad })
+      expect(r.status).not.toBe(0)
+      expect(r.exists('count')).toBe(false)
+    }
+  })
 
   it.each([
     ['a verdict on the first attempt', 'verdict', '1', 'false'],
@@ -226,5 +389,43 @@ describe('Run skill retry', () => {
     expect(r.outputs.claude_failed).toBe('true')
     expect(r.all).toMatch(new RegExp(`Claude run ${why} and under 300s .* not retrying`))
     expect(r.exists('out/report.md')).toBe(kept)
+  })
+
+  describe('with trace on', () => {
+    const traced = (plan) => run(plan, '20', { TRACE: 'true' })
+
+    it('saves every event and keeps claude-run.json in its usual shape', () => {
+      const r = traced('verdict')
+      expect(r.outputs.claude_failed).toBe('false')
+      const events = r.read('out/claude-trace.jsonl').trim().split('\n').map((line) => JSON.parse(line))
+      expect(events.map((event) => event.type)).toEqual(['user', 'result'])
+      expect(events[0].message.content[0].content).toBe('REFUSED')
+      const summary = JSON.parse(r.read('out/claude-run.json'))
+      expect(summary.type).toBe('result')
+      expect(summary.num_turns).toBe(1)
+    })
+
+    it('keeps the trace of an attempt that wrote nothing, which is the run it is for', () => {
+      const r = traced('none none')
+      expect(r.outputs.claude_failed).toBe('true')
+      expect(r.exists('out/claude-trace.jsonl')).toBe(true)
+      expect(JSON.parse(r.read('out/claude-run.json')).num_turns).toBe(2)
+    })
+
+    it('still fails and retries on a failed exit', () => {
+      const r = traced('fail verdict')
+      expect(r.read('count').trim()).toBe('2')
+      expect(r.outputs.claude_failed).toBe('false')
+    })
+
+    it('never prints the trace to the log', () => {
+      const r = traced('none none')
+      expect(r.all).not.toMatch(/REFUSED|SECRET/)
+    })
+  })
+
+  it('writes no trace unless asked', () => {
+    const r = run('verdict')
+    expect(r.exists('out/claude-trace.jsonl')).toBe(false)
   })
 })

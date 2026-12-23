@@ -9,7 +9,9 @@ const { splitTopLevelArgs, findBalancedClose, collectGoFiles } = require('../go-
 const { GoIndex, statementEnd, straightLineReturn, stripStrings, renderResult, isResolved, unresolvedParts } = require('../go-index')
 const { parseLiteralFields } = require('./rpk')
 const { CONDITIONAL_RULE } = require('../rules/verbatim-asciidoc')
+const { PLACEHOLDER_RULE } = require('../rules/placeholders')
 const { STANDARD } = require('../standards')
+const { CLI_BACKTICK_RULE } = require('../rules/common')
 
 /**
  * Connect surface: every published string a Redpanda Connect build defines.
@@ -66,13 +68,15 @@ const CONVENTION = {
   verbatim_asciidoc: true
 }
 
+// CLI help holds no backticks (the common cli-backtick rule); rpk-docs
+// formatDescription puts flags, snake_case names and paths in code itself.
 const CLI_CONVENTION = {
   case: 'sentence',
   terminal_period: false,
   verbatim_asciidoc: false,
   transformer: 'formatDescription',
   auto_inline_code: {
-    kinds: ['flag'],
+    kinds: ['identifier', 'flag', 'path'],
     path_prefixes: ['/etc/', '/var/', '/usr/', '/home/', '/tmp/', '~/.']
   }
 }
@@ -1597,6 +1601,7 @@ function extract ({ repo, files = null, external = true, overlay = null }) {
     skipped.push(...result.skipped)
   }
   attachComponentFields(declarations)
+  attachParentFields(declarations)
   Object.defineProperty(declarations, 'skipped', { value: skipped, enumerable: false })
   return declarations
 }
@@ -1624,6 +1629,26 @@ function attachComponentFields (declarations) {
     const fields = new Set()
     for (const key of keys) for (const name of byComponent.get(key) || []) fields.add(name)
     if (fields.size > 0) Object.defineProperty(decl.meta, 'component_fields', { value: fields, enumerable: false })
+  }
+}
+
+/**
+ * Give each field nested in an object field the dotted path of the object
+ * fields around it (meta.parent, "tls" or "auth.sasl"), so `enabled` under
+ * `tls` and `enabled` under `sasl` in one file are two declarations with two
+ * keys (see identity). An object field holds its children's lines: its span
+ * runs from the constructor to the end of its chain.
+ */
+function attachParentFields (declarations) {
+  const objects = declarations.filter((d) => d.meta && d.meta.kind === 'field' && d.name && /Object/.test(d.meta.ctor || ''))
+  for (const decl of declarations) {
+    if (!decl.meta || decl.meta.kind !== 'field') continue
+    const around = objects.filter((o) => o !== decl && o.file === decl.file &&
+      o.line_start <= decl.line_start && o.line_end >= decl.line_end &&
+      (o.line_start < decl.line_start || o.line_end > decl.line_end))
+    if (around.length === 0) continue
+    around.sort((a, b) => (b.line_end - b.line_start) - (a.line_end - a.line_start) || a.line_start - b.line_start)
+    decl.meta.parent = around.map((o) => o.name).join('.')
   }
 }
 
@@ -1687,12 +1712,15 @@ const { GO_SLICE_RULE, QUOTED_FIELD_RULE } = require('../rules/connect-literals'
 
 /** Surface-specific convention rules. */
 const RULES = [
+  // No backticks in CLI help text (shared with the other CLI surfaces).
+  CLI_BACKTICK_RULE,
   {
     name: 'missing-field-description',
     description: 'Config field constructed with no .Description()',
     why: 'A field with no .Description() ships as an undocumented field on the connector reference page.',
     standard: STANDARD.reviewingADiff,
     severity: 'warning',
+    tier: 'unclear',
     check: (decl) => {
       if (decl.meta.kind !== 'field' || !decl.meta.missing_description) return []
       return [{ message: `Field ${decl.name ? `"${decl.name}" ` : ''}(${decl.meta.ctor}) has no .Description(). It ships as an undocumented field on the connector page.` }]
@@ -1705,6 +1733,7 @@ const RULES = [
     description: 'ShortDescription is plain text in form-based editors',
     // Error, not warning: the markup renders literally in the form UI.
     severity: 'error',
+    tier: 'unclear',
     check: (decl) => {
       if (decl.meta.kind !== 'field-short' || !decl.string) return []
       const found = [...new Set(MARKUP_PATTERNS.filter(([re]) => re.test(decl.string)).map(([, what]) => what))]
@@ -1717,12 +1746,17 @@ const RULES = [
   // conditional is the supported way to vary a paragraph between the two.
   // The rule checks the form; see rules/verbatim-asciidoc.js.
   CONDITIONAL_RULE,
+  // Descriptions carry [source,yaml] examples, which the docs UI makes
+  // editable, and the page is generated, so the explanation has to be in the
+  // same string. See rules/placeholders.js.
+  PLACEHOLDER_RULE,
   {
     name: 'connect-xref-module',
     description: 'xref without a module, or to a module the Connect docs do not have',
     why: 'Cloud includes the same partial into a different module, so an xref with no module, or to a module the Connect docs do not have, breaks the link.',
     standard: STANDARD.connect,
     severity: 'warning',
+    tier: 'unclear',
     check: (decl) => {
       if (!decl.string || (decl.convention && decl.convention.verbatim_asciidoc === false)) return []
       const issues = []
@@ -1747,6 +1781,7 @@ const RULES = [
     why: 'The generator renders Cloud and cgo availability from data, and availability prose shows on both the self-managed and the Cloud page, so it contradicts the generated notes on one of them.',
     standard: STANDARD.connect,
     severity: 'warning',
+    tier: 'unclear',
     check: (decl) => {
       if (!decl.string) return []
       const m = decl.string.match(AVAILABILITY_PROSE)
@@ -1760,6 +1795,7 @@ const RULES = [
     why: 'rpk connect help prints Usage as a one-line label, so a second line breaks the help output.',
     standard: STANDARD.qualityBar,
     severity: 'warning',
+    tier: 'unclear',
     check: (decl) => {
       if (decl.meta.kind !== 'cli-usage' && decl.meta.kind !== 'cli-flag') return []
       if (!decl.string || !decl.string.includes('\n')) return []
@@ -1773,14 +1809,16 @@ const RULES = [
 ]
 
 /**
- * Where a declaration lives, for removal matching. Field names (`url`,
- * `topic`, `enabled`) repeat across components, and a component name repeats
- * across its input and output, so the key is the file, the kind and the name.
- * Same-file repeats (nested object fields) are handled by counting in the
+ * Where a declaration lives, for removal matching and its review key. Field
+ * names (`url`, `topic`, `enabled`) repeat across components, and a
+ * component name repeats across its input and output, so the key is the
+ * file, the kind and the name, with a nested field named by its dotted path
+ * (`tls.enabled`). Other same-file repeats are handled by counting in the
  * caller.
  */
 function identity (decl) {
-  return [decl.file, (decl.meta && decl.meta.kind) || null, decl.name]
+  const parent = decl.meta && decl.meta.parent
+  return [decl.file, (decl.meta && decl.meta.kind) || null, parent && decl.name ? `${parent}.${decl.name}` : decl.name]
 }
 
 const DETAIL_KEYS = ['kind', 'part', 'ctor', 'field', 'option', 'components', 'components_total', 'components_via', 'call_site', 'template', 'unresolved', 'config_template']
@@ -1801,6 +1839,8 @@ function reviewContext (decl) {
 module.exports = {
   name: 'connect',
   convention: CONVENTION,
+  // The convention of urfave/cli Command and Flag strings (kinds cli-*).
+  cliConvention: CLI_CONVENTION,
   extract,
   scanFile,
   identity,

@@ -48,7 +48,9 @@
 # ref. Callers pin the step-2 merge SHA, and from there nothing in the
 # pipeline floats. A change to the action needs the same two steps again:
 # #418 changed it (the gh shim refuses a non-GitHub GH_HOST or GH_REPO),
-# so every claude-skill ref now pins #418's merge SHA, 0fac2b8.
+# then #420, #483 and #486 (the App credential from Secrets Manager), and
+# #587 (the turn limit, no retry at that limit, and the ADP trace export),
+# so every claude-skill ref now pins #587's merge SHA, bde80b7.
 #
 # Design doc + decision record: https://claude.ai/code/artifact/36e1362f-11d3-4532-8fe1-a5191c8def9f
 #
@@ -196,8 +198,14 @@ on:
           DOCS_APP_ID — the redpanda-docs-automation GitHub App. Used only to
           mint a per-run, Contents:read token scoped to docs-team-standards
           for the plugin/scripts checkout: that repo is private and
-          github.token cannot clone it from any other repo. Required in
-          every caller except docs-team-standards itself.
+          github.token cannot clone it from any other repo. A fallback:
+          gate and aggregate, and a claude-skill action that carries the
+          same change, read the App credential from Secrets Manager first
+          (sdlc/prod/github/docs_automation_app, devprod-infra#938). The
+          d-e-m copy pins claude-skill by SHA, so its review jobs read
+          Secrets Manager only once that pin includes the change. Keep
+          passing this until every pin does; only then can the org
+          variable be deleted.
         type: string
         default: ''
     secrets:
@@ -205,11 +213,38 @@ on:
         description: RP_AWS_CRED_ACCOUNT_ID org secret (AWS account owning the OIDC role)
         required: true
       docs_app_private_key:
-        description: DOCS_APP_PRIVATE_KEY — private key for docs_app_id (see above)
+        description: DOCS_APP_PRIVATE_KEY — private key for docs_app_id (see above; also the fallback only)
         required: false
 
 env:
   REVIEW_STATUS_CONTEXT: docs-review
+  # The model for every model job (Joyce, 2026-12-07: the review's budget is
+  # about $500 a month). Sonnet costs 40% of Opus per token. Replayed on 11
+  # PRs (8 best-fit, 3 ticket-delta), Sonnet 5 cost 57% less than Opus 5 and
+  # found at least as many blockers that held up, and none that did not
+  # (#571 in docs-extensions-and-macros). Every model job passes it as
+  # gateway_model, which claude-skill also sets as the Sonnet and Opus
+  # aliases, so the content-reviewer subagent runs on it too. Haiku stays on
+  # the CLI's helper calls (ANTHROPIC_DEFAULT_HAIKU_MODEL in the action).
+  # The policy is the newest Sonnet. Sonnet 5.5 is
+  # us.anthropic.claude-sonnet-5-5, and the ADP gateway allows it through
+  # claude-code-provider-adp (checked 2026-12-09). The switch waits for one
+  # live review run on it, in its own PR, so a change in review quality isn't
+  # mixed up with the turn-limit change. An id the gateway does not allow
+  # returns 403 (model_not_allowed) and the review never appears, so confirm
+  # before changing it. The id
+  # below works through claude-code-provider-adp: docs'
+  # upstream-doc-strings.yml and the Nov 25 run on docs-team-standards#3057
+  # called it through the same provider.
+  REVIEW_MODEL: us.anthropic.claude-sonnet-5
+  # The Claude Code CLI every model job installs. 2.1.303 since 2026-12-08,
+  # for the ADP trace export (claude-skill's adp_traces): ADP drops the
+  # spans of 2.1.263 and earlier, which send no conversation id (docs#2240).
+  # Pinned here, not read from the CLAUDE_CLI_VERSION org variable (still
+  # 2.1.258), so the review's version changes in a reviewed PR. The
+  # allowlist behavior claude-skill describes was verified on 2.1.258:
+  # re-run that verification before merging a bump.
+  REVIEW_CLI_VERSION: '2.1.303'
   # The goal every review prompt opens with. One copy, so the reviews can't
   # drift apart on it.
   REVIEW_GOAL: >-
@@ -223,6 +258,17 @@ env:
     merge-blocker. Keep suggestions few, and only ones that make this PR
     better. When the PR does what it sets out to do and nothing blocks it,
     the verdict is pass.
+    TOOLS: you can use Read, Grep, Glob, Skill, Agent, writes under your
+    output directory, and the read-only gh commands (gh pr view, gh pr diff,
+    gh pr list, gh pr checks, gh issue view, gh api), plus git status, pwd
+    and ls. Simple read-only commands on files in the workspace (cat, head,
+    wc, grep, sed -n, plain git diff, git log and git show) also run, but the
+    Read and Grep tools do the same job. Refused here: python, npx, scripts
+    such as style-lint.sh, sed -i, find -exec, redirects, tee, chained
+    commands, and git flags that write a file (git diff --output=). Do not
+    try them, and do not try another way after a refusal: each try costs a
+    turn. Where a skill says to run style-lint.sh, treat it as not run
+    (exit 2): say so once in the findings and check those rules by reading.
 
   # The needs_human instruction, the incremental re-review instruction and
   # the large-PR sentence, shared by the review prompts like REVIEW_GOAL so
@@ -280,6 +326,7 @@ jobs:
       contents: read
       pull-requests: read
       statuses: write
+      id-token: write   # OIDC role for the App credential (no PR-head code runs here)
     outputs:
       run_review: ${{ steps.scope.outputs.run_review }}
       head_sha: ${{ steps.eval.outputs.head_sha }}
@@ -315,9 +362,59 @@ jobs:
       # The scope rules and the scope script come from docs-team-standards
       # at plugin_ref, like the skills (private repo: see aggregate for the
       # token).
+      # MIRROR (claude-skill's plugin checkout, and aggregate): the App
+      # credential comes from Secrets Manager (devprod-infra#938) and falls
+      # back to docs_app_id / docs_app_private_key, also when the Secrets
+      # Manager mint fails. The scrub empties every DOCSAPP variable the fetch
+      # exported (DOC_TEAM_LOGINS too: the gate reads vars.DOC_TEAM_LOGINS,
+      # not this copy) and, whenever this block tried the role, the AWS
+      # credentials, before the next step.
+      # id-token: write puts ACTIONS_ID_TOKEN_REQUEST_URL/_TOKEN into every
+      # step of this job, and the later steps parse PR data (comments,
+      # reviews, preview pages, review artifacts). So each later run step
+      # unsets them first: a parsing bug can then never mint an OIDC token,
+      # assume the repo's role and read the secrets granted to it.
+      - name: Assume the OIDC role for the App credential
+        id: app_aws
+        if: steps.pin.outputs.ok == 'true' && github.repository != 'redpanda-data/docs-team-standards'
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: ${{ inputs.aws_region }}
+          # 3, not the default 12: with no OIDC token (a Dependabot run, say)
+          # the default backoff stalls the job for a minute or more before
+          # continue-on-error moves on. A transient STS failure still retries.
+          retry-max-attempts: 3
+          role-to-assume: arn:aws:iam::${{ secrets.aws_cred_account_id }}:role/${{ inputs.aws_role_name_prefix }}${{ github.event.repository.name }}
+
+      - name: Fetch the App credential
+        id: app_secret
+        if: steps.app_aws.outcome == 'success'
+        continue-on-error: true
+        uses: aws-actions/aws-secretsmanager-get-secrets@v3
+        with:
+          secret-ids: |
+            DOCSAPP,sdlc/prod/github/docs_automation_app
+          parse-json-secrets: true
+
+      - name: Mint a read-only token for the config checkout (Secrets Manager)
+        id: standards_token_sm
+        if: steps.pin.outputs.ok == 'true' && env.DOCSAPP_DOCS_APP_ID != '' && env.DOCSAPP_DOCS_APP_PRIVATE_KEY != ''
+        # A bad or stale key falls through to the fallback mint below
+        # instead of failing the job. The ID and the key always come as a
+        # pair, never one from each source.
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ env.DOCSAPP_DOCS_APP_ID }}
+          private-key: ${{ env.DOCSAPP_DOCS_APP_PRIVATE_KEY }}
+          owner: redpanda-data
+          repositories: docs-team-standards
+          permission-contents: read
+
       - name: Mint a read-only token for the config checkout
         id: standards_token
-        if: steps.pin.outputs.ok == 'true' && inputs.docs_app_id != ''
+        if: steps.pin.outputs.ok == 'true' && steps.standards_token_sm.outputs.token == '' && inputs.docs_app_id != ''
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ inputs.docs_app_id }}
@@ -326,13 +423,33 @@ jobs:
           repositories: docs-team-standards
           permission-contents: read
 
+      - name: Scrub the App credential
+        if: always()
+        env:
+          ASSUMED: ${{ steps.app_aws.outcome }}
+        run: |
+          # DOCSAPP is the alias on the fetch: a JSON secret lands as
+          # DOCSAPP_<KEY>, and a value that isn't valid JSON lands whole as
+          # DOCSAPP. This clears both, whatever the keys are named. The AWS
+          # credentials are cleared whenever this block tried to assume the role:
+          # configure-aws-credentials exports them before it validates them, so
+          # a failed assume can still leave them set.
+          for v in $(compgen -e | grep -E '^DOCSAPP(_|$)' || true); do
+            echo "$v=" >> "$GITHUB_ENV"
+          done
+          if [[ "$ASSUMED" != "skipped" ]]; then
+            for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
+              echo "$v=" >> "$GITHUB_ENV"
+            done
+          fi
+
       - uses: actions/checkout@v4
         if: steps.pin.outputs.ok == 'true'
         with:
           repository: redpanda-data/docs-team-standards
           ref: ${{ inputs.plugin_ref }}
           path: .standards
-          token: ${{ steps.standards_token.outputs.token || github.token }}
+          token: ${{ steps.standards_token_sm.outputs.token || steps.standards_token.outputs.token || github.token }}
           persist-credentials: false
           sparse-checkout: |
             .github/docs-review-config.json
@@ -355,6 +472,7 @@ jobs:
           EVENT_ACTION: ${{ github.event.action }}
           EVENT_LABEL: ${{ github.event.label.name }}
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           set -euo pipefail
           echo "started_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
           gh api "repos/$R/pulls/$PR" > "$RUNNER_TEMP/pr.json"
@@ -384,6 +502,7 @@ jobs:
           SKIP_BRANCHES: ${{ inputs.skip_branch_patterns }}
           SKIP_TITLES: ${{ inputs.skip_title_patterns }}
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           set -euo pipefail
 
           if [[ -s "$RUNNER_TEMP/pr.json" ]]; then
@@ -547,6 +666,7 @@ jobs:
           HEAD_REVIEWED: ${{ steps.eval.outputs.head_reviewed }}
           SCOPE_OK: ${{ steps.request.outputs.scope_ok }}
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           set -euo pipefail
           # MIRROR: the eval and scope steps each define set_pending (steps
           # cannot share a shell function). Keep the two copies identical.
@@ -838,9 +958,8 @@ jobs:
   # ──────────────────────────────────────────────────────────────────────
   metadata_check:
     needs: [gate, classify]
-    # Runs whenever adoc_review does (recheck_adoc included): its errors join
-    # that branch's verdict as check_blocking, which an incremental re-review
-    # treats as recomputed, so it must actually have re-run.
+    # Also on a recheck: --changed is PR-wide, so the check is recomputed
+    # every run and a fixed error is dropped as a check blocker.
     if: needs.classify.outputs.has_adoc == 'true' || needs.classify.outputs.recheck_adoc == 'true'
     runs-on: ubuntu-latest
     permissions:
@@ -848,15 +967,15 @@ jobs:
       pull-requests: read
     timeout-minutes: 15
     steps:
-      # Full history with blobs fetched on demand: --changed diffs against
-      # the merge base with the PR's base branch.
+      # Full history: --changed diffs against the merge base with the PR's
+      # base branch. No blob:none filter: rename detection reads old blobs,
+      # and a lazy fetch from a private repo has no credentials here.
       - name: Check out the PR head for check-metadata
         uses: actions/checkout@v4
         with:
           ref: refs/pull/${{ inputs.pr_number }}/head
           path: .metadata-check
           fetch-depth: 0
-          filter: blob:none
           persist-credentials: false
 
       - uses: actions/setup-node@v4
@@ -938,9 +1057,10 @@ jobs:
         with:
           name: review-scope
           path: ${{ runner.temp }}/review-scope
-      - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@0fac2b82207dd97787654a990cd6baf95b2bfcbe # pinned: #418's merge SHA
+      - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@bde80b7067ee1f2294166d237d3d63df33fabb79 # pinned: #587's merge SHA
         id: claude
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -950,7 +1070,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -959,8 +1079,8 @@ jobs:
             ${{ env.REVIEW_GOAL }}
             HEADLESS MODE — you are running in CI with no human present.
             The PR's head is ALREADY checked out in the working directory:
-            do not run `gh pr checkout` or any git command other than
-            `git status` (they are refused here). Read files in place, use
+            do not run `gh pr checkout` or any git command that changes the
+            checkout or writes a file (they are refused here). Read files in place, use
             the Grep tool wherever pr-review says `git grep`, and use
             `gh pr diff` for the diff. On a PR with more than 300 changed
             files `gh pr diff` fails (HTTP 406): list the files with
@@ -1020,55 +1140,70 @@ jobs:
           F=review-output/findings.md
           HAVE_VERDICT=false
           [[ -f "$V" ]] && jq -e 'type == "object"' "$V" > /dev/null 2>&1 && HAVE_VERDICT=true
+          # Never leave the model's verdict as it was when a merge fails: an
+          # error that should block would be silently dropped.
+          add_not_run() {
+            if ! { jq --arg r "Page metadata (doc-tools check-metadata): $1" \
+                '.not_run = (((.not_run // []) | if type == "array" then . else [.] end) + [$r])' "$V" > "$V.tmp" && mv "$V.tmp" "$V"; }; then
+              echo "::error::check-metadata: could not record a not_run entry in $V"; exit 1
+            fi
+          }
           if [[ "$STATE" == failed ]]; then
             [[ -n "$REASON" ]] || REASON=$(cat "$DIR/reason" 2> /dev/null || echo "no reason recorded")
-            if [[ "$HAVE_VERDICT" == true ]]; then
-              jq --arg r "Page metadata (doc-tools check-metadata): $REASON" \
-                '.not_run = (((.not_run // []) | if type == "array" then . else [.] end) + [$r])' "$V" > "$V.tmp" && mv "$V.tmp" "$V"
-            fi
+            [[ "$HAVE_VERDICT" == true ]] && add_not_run "$REASON"
             exit 0
           fi
           cp "$DIR/check-metadata.json" review-output/check-metadata.json
-          if [[ "$(jq '.findings | length' "$DIR/check-metadata.json")" -gt 0 ]]; then
+          # Where the taxonomy came from, relative to the PR checkout when it
+          # is the page's own repo copy (a PR can edit that file).
+          TAXONOMY=$(jq -r --arg root "$GITHUB_WORKSPACE/.metadata-check/" '.taxonomy.source // "unknown" | ltrimstr($root)' "$DIR/check-metadata.json")
+          echo "check-metadata: taxonomy from $TAXONOMY"
+          # Only into a findings.md the review wrote, or with a verdict: a
+          # file holding only these sections would read to ticket_delta as
+          # prose-review findings.
+          ADD_FINDINGS=false
+          [[ "$HAVE_VERDICT" == true || -f "$F" ]] && ADD_FINDINGS=true
+          if [[ "$ADD_FINDINGS" == true && "$(jq '.findings | length' "$DIR/check-metadata.json")" -gt 0 ]]; then
             {
               echo
               echo "### Page metadata (doc-tools check-metadata)"
               echo
-              jq -r 'def md: gsub("(?<c>[`\\[\\]<>\\\\])"; "\\\(.c)");
+              echo "Taxonomy from \`$TAXONOMY\`."
+              echo
+              jq -r 'def md: gsub("(?<c>[`\\[\\]<>\\\\])"; "\\\(.c)") | gsub("@"; "@\u200b");
                 .findings[] | "- \(.severity): `\(.file):\(.line)` \(.message | md)"' "$DIR/check-metadata.json"
             } >> "$F"
           fi
           # Suggestions (--suggest): taxonomy values a changed page's text
           # names at or above the default minimum score that its header does
           # not carry. Never blocking; a doc-tools without them adds none.
-          if [[ "$(jq '(.suggest.suggestions // []) | length' "$DIR/check-metadata.json")" -gt 0 ]]; then
+          if [[ "$ADD_FINDINGS" == true && "$(jq '(.suggest.suggestions // []) | length' "$DIR/check-metadata.json")" -gt 0 ]]; then
             {
               echo
               echo "### Suggested taxonomy values (doc-tools check-metadata --suggest)"
               echo
-              jq -r 'def md: gsub("(?<c>[`\\[\\]<>\\\\])"; "\\\(.c)");
+              jq -r 'def md: gsub("(?<c>[`\\[\\]<>\\\\])"; "\\\(.c)") | gsub("@"; "@\u200b");
                 .suggest.suggestions | sort_by(.file, -.score)[]
                 | "- `\(.file):\(.line // 1)`\(if .uncategorized then " (no page-categories yet)" else "" end): \(.label | md) (`\(.conceptId)`) in `:\(.attribute):`, score \(.score): \(.reason | md)"' "$DIR/check-metadata.json"
             } >> "$F"
           fi
-          if [[ "$HAVE_VERDICT" == true ]]; then
-            jq --slurpfile m "$DIR/check-metadata.json" '
-              def md: gsub("(?<c>[`\\[\\]<>\\\\])"; "\\\(.c)");
+          if [[ "$HAVE_VERDICT" == true ]] && ! { jq --slurpfile m "$DIR/check-metadata.json" '
+              def md: gsub("(?<c>[`\\[\\]<>\\\\])"; "\\\(.c)") | gsub("@"; "@\u200b");
               def line: "page metadata: `\(.file):\(.line)` \(.message | md)";
               def list(k): ((.[k] // []) | if type == "array" then . else [.] end);
               ($m[0].findings | map(select(.severity == "error") | line)) as $errors
               | ($m[0].findings | map(select(.severity != "error") | line)) as $warnings
               | .blocking = (list("blocking") + $errors)
-              # Deterministic: re-run on the whole PR every time, so an
-              # incremental re-review never carries these over (see
-              # aggregate-review.sh).
-              | if ($errors | length) > 0 then .check_blocking = (list("check_blocking") + $errors) else . end
+              | .check_blocking = (list("check_blocking") + $errors)
               | ((($m[0].suggest.suggestions // []) | sort_by(-.score)) as $s
                   | ($s[:10] | map("page metadata suggestion: `\(.file):\(.line // 1)` consider \(.label | md) (`\(.conceptId)`) in `:\(.attribute):`, score \(.score): \(.reason | md)"))
                     + (if ($s | length) > 10 then ["page metadata: \(($s | length) - 10) more suggestion(s) in check-metadata.json"] else [] end)) as $suggested
               | .suggestions = (list("suggestions") + $warnings + $suggested)
               | if ($errors | length) > 0 then .verdict = "fail" else . end
-              ' "$V" > "$V.tmp" && mv "$V.tmp" "$V"
+              ' "$V" > "$V.tmp" && mv "$V.tmp" "$V"; }; then
+            echo "::error::check-metadata: could not merge the result into $V"
+            add_not_run "the result could not be merged into the review (see the job log)"
+            exit 1
           fi
           jq -r '"check-metadata: added \(.summary.errors) error(s), \(.summary.warnings) warning(s), and \((.suggest.suggestions // []) | length) suggestion(s) to the review"' "$DIR/check-metadata.json"
       - uses: actions/upload-artifact@v4
@@ -1178,8 +1313,9 @@ jobs:
 
       - name: Overrides review (content repos, decision 4)
         if: github.repository != 'redpanda-data/docs-team-standards' && (needs.classify.outputs.overrides_json == 'true' || needs.classify.outputs.recheck_json == 'true')
-        uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@0fac2b82207dd97787654a990cd6baf95b2bfcbe # pinned: #418's merge SHA
+        uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@bde80b7067ee1f2294166d237d3d63df33fabb79 # pinned: #587's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1189,7 +1325,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1282,8 +1418,9 @@ jobs:
         with:
           name: review-scope
           path: ${{ runner.temp }}/review-scope
-      - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@0fac2b82207dd97787654a990cd6baf95b2bfcbe # pinned: #418's merge SHA
+      - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@bde80b7067ee1f2294166d237d3d63df33fabb79 # pinned: #587's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1293,7 +1430,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1366,8 +1503,9 @@ jobs:
         with:
           name: review-scope
           path: ${{ runner.temp }}/review-scope
-      - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@0fac2b82207dd97787654a990cd6baf95b2bfcbe # pinned: #418's merge SHA
+      - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@bde80b7067ee1f2294166d237d3d63df33fabb79 # pinned: #587's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1377,7 +1515,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1499,6 +1637,29 @@ jobs:
             exit 0
           fi
           gh api --paginate "repos/$R/pulls/$PR/files" --jq '.[].filename' > "$LINT_DIR/changed-files.txt"   # files API: see classify
+          # The PR's patches as one unified diff, so the lint blocks only on
+          # image macros the PR added or changed and image files it changed.
+          # What was already on the base branch comes back as a suggestion:
+          # a PR that edits one header line on 200 pages is not blocked by
+          # those pages' old images. A file the API sends without a patch
+          # (binary, or too large), or a new file, gets `--- /dev/null`, which
+          # any unified-diff reader takes as changed throughout. So does a
+          # renamed file, without its patch: a move to another module changes
+          # where every image on the page resolves. A removed
+          # file, and the old path of a rename, get `+++ /dev/null`. The lint
+          # puts every path in the diff in scope, so a page that still uses an
+          # image the PR deleted or renamed stays blocked.
+          gh api --paginate "repos/$R/pulls/$PR/files" \
+            --jq '.[] | (if .status == "renamed" and .previous_filename then "diff --git a/\(.previous_filename) b/\(.previous_filename)\n--- a/\(.previous_filename)\n+++ /dev/null\n" else empty end), (if .status == "removed" then "diff --git a/\(.filename) b/\(.filename)\n--- a/\(.filename)\n+++ /dev/null\n" else "diff --git a/\(.filename) b/\(.filename)\n--- \(if .status == "added" or .status == "renamed" or .patch == null then "/dev/null" else "a/\(.filename)" end)\n+++ b/\(.filename)\n\(if .status == "renamed" then "" else .patch // "" end)" end)' > "$LINT_DIR/pr.diff"
+          # Only a doc_tools_version that ships --diff-file gets it; an older
+          # pin keeps the whole-page behavior instead of a usage error.
+          DIFF_ARGS=()
+          if ( cd "$RUNNER_TEMP" && env -u GH_TOKEN npx --yes --package "@redpanda-data/docs-extensions-and-macros@${DOC_TOOLS_VERSION}" \
+            doc-tools lint-screenshots --help ) 2>/dev/null | grep -q -- '--diff-file'; then
+            DIFF_ARGS=(--diff-file "$LINT_DIR/pr.diff")
+          else
+            echo "::notice::doc-tools ${DOC_TOOLS_VERSION} has no lint-screenshots --diff-file, so the lint blocks on every image on a changed page"
+          fi
           # --files: only pages changed in the PR plus pages that use a changed
           # image. A whole-repo scan would flag every pre-existing violation
           # in a repo that has never been linted (docs has dozens today).
@@ -1508,7 +1669,7 @@ jobs:
           # from the nearest directory with a package.json, and the PR head
           # has one. --root points the tool at the checkout instead.
           ( cd "$RUNNER_TEMP" && env -u GH_TOKEN npx --yes --package "@redpanda-data/docs-extensions-and-macros@${DOC_TOOLS_VERSION}" \
-            doc-tools lint-screenshots --root "$SRC" --files "$LINT_DIR/changed-files.txt" \
+            doc-tools lint-screenshots --root "$SRC" --files "$LINT_DIR/changed-files.txt" ${DIFF_ARGS[@]+"${DIFF_ARGS[@]}"} \
             --format json --output "$LINT_DIR/result.json" ) > /dev/null || [[ $? -eq 1 ]]
           # An unrecognized `lint-screenshots` subcommand (doc_tools_version
           # pinned to a release that predates it) also exits 1, the same code
@@ -1581,8 +1742,9 @@ jobs:
           path: ${{ runner.temp }}/review-scope
       - name: Claude vision pass
         if: (needs.classify.outputs.has_images == 'true' || needs.classify.outputs.recheck_shots == 'true') && needs.screenshot_lint.result == 'success'
-        uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@0fac2b82207dd97787654a990cd6baf95b2bfcbe # pinned: #418's merge SHA
+        uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@bde80b7067ee1f2294166d237d3d63df33fabb79 # pinned: #587's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
           repo: ${{ github.repository }}
@@ -1594,7 +1756,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           # Its own directory, not review-output: review-output/verdict.json
           # is the job's FINAL merged verdict, and the aggregate treats a
           # present verdict.json as "this branch ran". Writing the vision
@@ -1633,6 +1795,9 @@ jobs:
           # The vision pass ran (and must have a verdict) for a changed image
           # or a re-check.
           HAS_IMAGES: ${{ (needs.classify.outputs.has_images == 'true' || needs.classify.outputs.recheck_shots == 'true') && 'true' || 'false' }}
+          # A lint result counts only when screenshot_lint succeeded: a step
+          # that failed after it started writing can leave a partial or empty
+          # file, which the upload still ships.
           LINT_RESULT: ${{ needs.screenshot_lint.result }}
         run: |
           set -uo pipefail
@@ -1647,10 +1812,8 @@ jobs:
           # branch produced a verdict", so when a pass that was SUPPOSED to run
           # produced nothing, the only honest thing is to leave verdict.json
           # absent and let the aggregate say "automated review unavailable".
-          # A failed screenshot_lint can still upload a partial or empty
-          # file, so its job result decides, not the file alone.
           if [[ "${LINT_RESULT:-}" != "success" || ! -f "$LINT" ]]; then
-            echo "::warning::no deterministic lint result — leaving no verdict so the aggregate reports this branch unavailable"
+            echo "::warning::no deterministic lint result (screenshot_lint: ${LINT_RESULT:-unknown}), so leaving no verdict so the aggregate reports this branch unavailable"
             exit 0
           fi
           # check_blocking marks the blockers a deterministic check found.
@@ -1727,8 +1890,9 @@ jobs:
       # No --add-dir needed for the prompt to read it: a bare `Read` in the
       # action's allowlist is not scoped to the workspace in -p mode
       # (verified on CLI 2.1.258, reading a file outside the cwd).
-      - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@0fac2b82207dd97787654a990cd6baf95b2bfcbe # pinned: #418's merge SHA
+      - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@bde80b7067ee1f2294166d237d3d63df33fabb79 # pinned: #587's merge SHA
         with:
+          gateway_model: ${{ env.REVIEW_MODEL }}
           repo: ${{ github.repository }}
           pr_number: ${{ inputs.pr_number }}
           plugin_ref: ${{ inputs.plugin_ref }}
@@ -1738,7 +1902,7 @@ jobs:
           adp_client_secret_id: ${{ inputs.adp_client_secret_id }}
           plugin_app_id: ${{ inputs.docs_app_id }}
           plugin_app_private_key: ${{ secrets.docs_app_private_key }}
-          cli_version: ${{ vars.CLAUDE_CLI_VERSION || '2.1.258' }}
+          cli_version: ${{ env.REVIEW_CLI_VERSION }}
           output_dir: review-output
           # Longer for large PRs (classify: large); see classify for why.
           timeout_minutes: ${{ needs.classify.outputs.review_minutes || '20' }}
@@ -1766,7 +1930,7 @@ jobs:
             ${{ env.NEEDS_HUMAN_PROMPT }}
             ${{ needs.classify.outputs.large == 'true' && format(env.LARGE_PR_PROMPT, 'file', 'files') || '' }}
       # This job has no Jira credential yet (DOCS_REVIEW_ROLLOUT.md, org
-      # setup item 6), so unless the PR body quotes the ticket, the delta
+      # setup item 5), so unless the PR body quotes the ticket, the delta
       # had nothing to compare against and its "pass" means nothing. Mark
       # that as a check that did not run, so the comment cannot show a bare
       # ✅. A missing or unrecognised ticket_source counts as "none".
@@ -1810,15 +1974,69 @@ jobs:
       issues: write
       statuses: write
       checks: read
+      id-token: write   # OIDC role for the App credential (no PR-head code runs here)
     steps:
       # docs-team-standards is private: github.token cannot clone it from
       # any other repo, so the scripts checkout uses a per-run App token
       # scoped to that repo with Contents: read (same as the plugin checkout
-      # inside claude-skill). Empty docs_app_id = the caller is
+      # inside claude-skill). No App credential = the caller is
       # docs-team-standards itself and github.token suffices.
+      # MIRROR (claude-skill's plugin checkout, and gate): the App
+      # credential comes from Secrets Manager (devprod-infra#938) and falls
+      # back to docs_app_id / docs_app_private_key, also when the Secrets
+      # Manager mint fails. The scrub empties every DOCSAPP variable the fetch
+      # exported (DOC_TEAM_LOGINS too: the gate reads vars.DOC_TEAM_LOGINS,
+      # not this copy) and, whenever this block tried the role, the AWS
+      # credentials, before the next step.
+      # id-token: write puts ACTIONS_ID_TOKEN_REQUEST_URL/_TOKEN into every
+      # step of this job, and the later steps parse PR data (comments,
+      # reviews, preview pages, review artifacts). So each later run step
+      # unsets them first: a parsing bug can then never mint an OIDC token,
+      # assume the repo's role and read the secrets granted to it. The one
+      # exception is "Post the review report" (actions/github-script, a uses:
+      # step that can't unset them). It gets its inputs through env and reads
+      # comment.md only as text.
+      - name: Assume the OIDC role for the App credential
+        id: app_aws
+        if: github.repository != 'redpanda-data/docs-team-standards'
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: ${{ inputs.aws_region }}
+          # 3, not the default 12: with no OIDC token (a Dependabot run, say)
+          # the default backoff stalls the job for a minute or more before
+          # continue-on-error moves on. A transient STS failure still retries.
+          retry-max-attempts: 3
+          role-to-assume: arn:aws:iam::${{ secrets.aws_cred_account_id }}:role/${{ inputs.aws_role_name_prefix }}${{ github.event.repository.name }}
+
+      - name: Fetch the App credential
+        id: app_secret
+        if: steps.app_aws.outcome == 'success'
+        continue-on-error: true
+        uses: aws-actions/aws-secretsmanager-get-secrets@v3
+        with:
+          secret-ids: |
+            DOCSAPP,sdlc/prod/github/docs_automation_app
+          parse-json-secrets: true
+
+      - name: Mint a read-only token for the scripts checkout (Secrets Manager)
+        id: standards_token_sm
+        if: env.DOCSAPP_DOCS_APP_ID != '' && env.DOCSAPP_DOCS_APP_PRIVATE_KEY != ''
+        # A bad or stale key falls through to the fallback mint below
+        # instead of failing the job. The ID and the key always come as a
+        # pair, never one from each source.
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ env.DOCSAPP_DOCS_APP_ID }}
+          private-key: ${{ env.DOCSAPP_DOCS_APP_PRIVATE_KEY }}
+          owner: redpanda-data
+          repositories: docs-team-standards
+          permission-contents: read
+
       - name: Mint a read-only token for the scripts checkout
         id: standards_token
-        if: inputs.docs_app_id != ''
+        if: steps.standards_token_sm.outputs.token == '' && inputs.docs_app_id != ''
         uses: actions/create-github-app-token@v2
         with:
           app-id: ${{ inputs.docs_app_id }}
@@ -1827,13 +2045,55 @@ jobs:
           repositories: docs-team-standards
           permission-contents: read
 
+      # docs and cloud-docs are private and pair up on single-sourced pages,
+      # so the paired-PR check (pr-checks.py, below) needs to read the other
+      # repo. Minted here, next to the scripts token, so the private key is
+      # scrubbed before any other step runs. Best effort: if the App cannot
+      # mint this (not installed there, or lacking pull_requests: read),
+      # pr-checks.py notes the skipped check instead.
+      - name: Mint a read-only token for the companion repo
+        id: companion_token
+        if: >-
+          (steps.standards_token_sm.outputs.token != '' || inputs.docs_app_id != '') &&
+          (github.repository == 'redpanda-data/docs' || github.repository == 'redpanda-data/cloud-docs')
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          # The source the scripts mint used: Secrets Manager when its mint
+          # worked, the fallback inputs otherwise.
+          app-id: ${{ steps.standards_token_sm.outputs.token != '' && env.DOCSAPP_DOCS_APP_ID || inputs.docs_app_id }}
+          private-key: ${{ steps.standards_token_sm.outputs.token != '' && env.DOCSAPP_DOCS_APP_PRIVATE_KEY || secrets.docs_app_private_key }}
+          owner: redpanda-data
+          repositories: docs,cloud-docs
+          permission-pull-requests: read
+
+      - name: Scrub the App credential
+        if: always()
+        env:
+          ASSUMED: ${{ steps.app_aws.outcome }}
+        run: |
+          # DOCSAPP is the alias on the fetch: a JSON secret lands as
+          # DOCSAPP_<KEY>, and a value that isn't valid JSON lands whole as
+          # DOCSAPP. This clears both, whatever the keys are named. The AWS
+          # credentials are cleared whenever this block tried to assume the role:
+          # configure-aws-credentials exports them before it validates them, so
+          # a failed assume can still leave them set.
+          for v in $(compgen -e | grep -E '^DOCSAPP(_|$)' || true); do
+            echo "$v=" >> "$GITHUB_ENV"
+          done
+          if [[ "$ASSUMED" != "skipped" ]]; then
+            for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
+              echo "$v=" >> "$GITHUB_ENV"
+            done
+          fi
+
       - uses: actions/checkout@v4
         with:
           repository: redpanda-data/docs-team-standards
           # Same pin as the skills plugin: scripts and skills version together.
           ref: ${{ inputs.plugin_ref }}
           path: .standards
-          token: ${{ steps.standards_token.outputs.token || github.token }}
+          token: ${{ steps.standards_token_sm.outputs.token || steps.standards_token.outputs.token || github.token }}
           persist-credentials: false
 
       - uses: actions/download-artifact@v4
@@ -1849,6 +2109,7 @@ jobs:
           R: ${{ github.repository }}
           PREVIEW_PATH_PREFIX: ${{ vars.PREVIEW_PATH_PREFIX }}
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           bash .standards/scripts/preview-links.sh "$R" "$PR" preview-links.md || : > preview-links.md
 
       # Deterministic checks (scripts/pr-checks.py): the preview pages, the
@@ -1857,24 +2118,6 @@ jobs:
       # crash here must not hide the rest of the review, so it degrades to
       # "skipped" with a warning instead of counting as unavailable. A
       # plugin_ref that predates the script also skips.
-      # docs and cloud-docs are private and pair up on single-sourced pages,
-      # so the paired-PR check needs to read the other repo. Best effort: if
-      # the App cannot mint this (not installed there, or lacking
-      # pull_requests: read), pr-checks.py notes the skipped check instead.
-      - name: Mint a read-only token for the companion repo
-        id: companion_token
-        if: >-
-          inputs.docs_app_id != '' &&
-          (github.repository == 'redpanda-data/docs' || github.repository == 'redpanda-data/cloud-docs')
-        continue-on-error: true
-        uses: actions/create-github-app-token@v2
-        with:
-          app-id: ${{ inputs.docs_app_id }}
-          private-key: ${{ secrets.docs_app_private_key }}
-          owner: redpanda-data
-          repositories: docs,cloud-docs
-          permission-pull-requests: read
-
       - name: PR and preview checks
         id: prchecks
         env:
@@ -1883,6 +2126,7 @@ jobs:
           PR: ${{ inputs.pr_number }}
           R: ${{ github.repository }}
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           if [[ ! -f .standards/scripts/pr-checks.py ]]; then
             echo "result=skipped" >> "$GITHUB_OUTPUT"; exit 0
           fi
@@ -1905,6 +2149,7 @@ jobs:
       # a review branch.
       - name: Read the previous report
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           if [[ -s results/prev-report/prev-comment.json ]]; then
             cp results/prev-report/prev-comment.json prev-comment.json
           else
@@ -1919,6 +2164,7 @@ jobs:
       # the artifact as a review branch.
       - name: Earlier blockers
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           if [[ -f results/review-scope/prior-blockers.json ]]; then
             cp results/review-scope/prior-blockers.json prior-blockers.json
           else
@@ -1950,6 +2196,7 @@ jobs:
           RESULT_PR_CHECKS: ${{ steps.prchecks.outputs.result }}
           PREV_COMMENT_FILE: prev-comment.md
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           set -uo pipefail
           PREV_COMMENT_URL=$(cat prev-comment-url.txt 2>/dev/null || true)
           export PREV_COMMENT_URL
@@ -2091,6 +2338,7 @@ jobs:
       - name: Preview links in the run summary (no comment posted)
         if: steps.verdict.outputs.post_comment == 'false'
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           if [[ -s preview-links.md ]]; then
             { echo "### 🔍 Preview pages"; echo; cat preview-links.md; } >> "$GITHUB_STEP_SUMMARY"
           fi
@@ -2105,6 +2353,7 @@ jobs:
           DESCRIPTION: ${{ steps.verdict.outputs.description }}
           LABELS: ${{ steps.verdict.outputs.labels }}
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           set -euo pipefail
           if [[ -n "${LABELS:-}" ]]; then
             # gh api, not `gh pr edit --add-label`: pr edit trips on the
@@ -2160,6 +2409,7 @@ jobs:
           STATE: ${{ steps.verdict.outputs.state }}
           WITHHELD: ${{ steps.verdict.outputs.approval_withheld }}
         run: |
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
           set -euo pipefail
           MARK='<!-- docs-review:approval -->'
           approval_failed() {

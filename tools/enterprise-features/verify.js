@@ -62,6 +62,11 @@ function lintRegistry (source) {
     } else if (!feature.source.value || !String(feature.source.value).trim()) {
       findings.push(finding('error', 'registry-lint', `'${name}' has an empty source value; manual entries need a justification.`))
     }
+    // The table filter skips only the boolean false, so a string 'false' would
+    // leave the entry in the table while the writer believed it was hidden.
+    if (feature['in-table'] !== undefined && typeof feature['in-table'] !== 'boolean') {
+      findings.push(finding('error', 'registry-lint', `'${name}' has in-table '${feature['in-table']}', which must be true or false.`))
+    }
     if (feature.since !== undefined && feature.since !== null && String(feature.since).trim() !== '') {
       const since = String(feature.since).trim()
       // Lenient the same way the enterprise macro's own coerceVersion is:
@@ -115,6 +120,18 @@ function checkCoreProperties (features, enterpriseProperties, allPropertyNames) 
       const value = String(feature.source.value).trim()
       if (!enterpriseProperties.includes(value)) {
         findings.push(finding('error', 'core-property', `'${feature.name}' points at property '${value}', which is not an enterprise-wrapped property in configuration.h.`))
+      }
+    }
+    // A manual entry skips the enum and property checks, so a claim about a
+    // property gate in its justification goes unverified. Hold it to the
+    // same standard: a named gating property must be enterprise-wrapped,
+    // and a claimed but unnamed one must be named.
+    if (feature.scope === 'redpanda' && feature.source && feature.source.kind === 'manual') {
+      const gate = feature['gating-property']
+      if (gate && !enterpriseProperties.includes(gate)) {
+        findings.push(finding('error', 'manual-property', `'${feature.name}' is a manual entry whose gating property '${gate}' is not an enterprise-wrapped property in configuration.h, so nothing in core requires a license for it. Confirm the feature is an Enterprise feature, or remove the entry.`))
+      } else if (!gate && /\bpropert(y|ies)\b/i.test(String(feature.source.value))) {
+        findings.push(finding('needs-human', 'manual-property', `'${feature.name}' is a manual entry whose justification says a property gates it but names none. Use source kind core-property with the property name so the check can verify it.`))
       }
     }
     if (feature['gating-property'] && allPropertyNames && !allPropertyNames.includes(feature['gating-property'])) {

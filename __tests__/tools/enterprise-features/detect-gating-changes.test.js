@@ -119,6 +119,90 @@ describe('detectGatingChanges: license_required_feature enum', () => {
   })
 })
 
+describe('detectGatingChanges: Community Edition core limit', () => {
+  // The limit is a constant in the enum header, outside the enum, so the
+  // weekly registry check and the enum scan never see it change.
+  const limitDiff = (hunkLines) => [
+    `diff --git a/${ENUM_HEADER} b/${ENUM_HEADER}`,
+    `--- a/${ENUM_HEADER}`,
+    `+++ b/${ENUM_HEADER}`,
+    '@@ -128,6 +128,6 @@ class enterprise_feature_report {',
+    ...hunkLines,
+    ''
+  ].join('\n')
+  const kinds = (diff) => detectGatingChanges(diff).map((f) => [f.change_kind, f.name])
+
+  test('a changed limit yields one finding that names the old and new values', () => {
+    const findings = detectGatingChanges(limitDiff([
+      ' /// shard, summed over every member broker.',
+      '-inline constexpr uint32_t community_core_limit = 50;',
+      '+inline constexpr uint32_t community_core_limit = 64;'
+    ]))
+    expect(findings).toEqual([expect.objectContaining({
+      surface: 'enterprise-feature',
+      name: 'community_core_limit',
+      change_kind: 'community-core-limit-changed'
+    })])
+    expect(findings[0].affected_pages).toHaveLength(1)
+    expect(findings[0].summary).toMatch(/changed from 50 to 64/)
+    expect(findings[0].summary).toMatch(/cluster_cores_over_limit/)
+    expect(findings[0].summary).toMatch(/enterprise-features\.yml/)
+  })
+
+  test('the PR that introduced the limit (streaming-enterprise 928) reports the feature and the limit', () => {
+    // The shape of the PR: a new enum member and, further down, the constant.
+    const diff = [
+      `diff --git a/${ENUM_HEADER} b/${ENUM_HEADER}`,
+      `--- a/${ENUM_HEADER}`,
+      `+++ b/${ENUM_HEADER}`,
+      '@@ -37,6 +42,9 @@ enum class license_required_feature {',
+      '     manual_finalization,',
+      '+    cluster_cores_over_limit,',
+      ' };',
+      '@@ -116,6 +128,52 @@ class enterprise_feature_report {',
+      ' };',
+      '+inline constexpr uint32_t community_core_limit = 50;',
+      '+uint32_t get_community_core_limit();',
+      ''
+    ].join('\n')
+    const findings = detectGatingChanges(diff)
+    expect(findings.map((f) => [f.change_kind, f.name])).toEqual([
+      ['enterprise-feature-added', 'cluster_cores_over_limit'],
+      ['community-core-limit-changed', 'community_core_limit']
+    ])
+    expect(findings[1].summary).toMatch(/was set to 50/)
+  })
+
+  test('a removed limit is reported, with a prompt to check whether it moved', () => {
+    const findings = detectGatingChanges(limitDiff(['-inline constexpr uint32_t community_core_limit = 50;']))
+    expect(findings.map((f) => f.change_kind)).toEqual(['community-core-limit-changed'])
+    expect(findings[0].summary).toMatch(/\(50\) was removed/)
+    expect(findings[0].summary).toMatch(/moved/)
+  })
+
+  test('reformatting the declaration without changing the value is not reported', () => {
+    expect(kinds(limitDiff([
+      '-inline constexpr uint32_t community_core_limit = 50;',
+      '+inline constexpr std::uint32_t community_core_limit = 50; // shards'
+    ]))).toEqual([])
+  })
+
+  test('a use of the name is not a declaration', () => {
+    expect(kinds(limitDiff([
+      '-        && limit <= community_core_limit,',
+      '+        && limit < community_core_limit,',
+      '-/// count at or below community_core_limit fails an assertion and aborts the',
+      '+/// count below community_core_limit fails an assertion and aborts the'
+    ]))).toEqual([])
+  })
+
+  test('a limit declared in another file is not read', () => {
+    const diff = limitDiff(['-inline constexpr uint32_t community_core_limit = 50;', '+inline constexpr uint32_t community_core_limit = 64;'])
+      .split(ENUM_HEADER).join('src/v/features/enterprise_features.cc')
+    expect(kinds(diff)).toEqual([])
+  })
+})
+
 describe('detectGatingChanges: config::enterprise<> wrappers', () => {
   test('the commit that gated features_auto_finalization yields one gate-added finding', () => {
     const findings = detectGatingChanges(fixture('se-property-gate-added.patch'))
@@ -559,5 +643,130 @@ describe('withoutSent', () => {
   test('an empty or missing state keeps every finding', () => {
     expect(withoutSent([f('a')], '')).toHaveLength(1)
     expect(withoutSent([f('a')], undefined)).toHaveLength(1)
+  })
+})
+
+describe('detectGatingChanges: inline license checks', () => {
+  const fileDiff = (path, hunkLines) => [
+    `diff --git a/${path} b/${path}`,
+    'index 1111111..2222222 100644',
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    '@@ -46,6 +46,8 @@ cluster_service_impl::list_kafka_connections(',
+    ...hunkLines,
+    ''
+  ].join('\n')
+  const kinds = (diff) => detectGatingChanges(diff).map((f) => [f.change_kind, f.name])
+  const SERVICE = 'src/v/redpanda/admin/services/cluster.cc'
+
+  test('the check that gated ListKafkaConnections (community issue 399) is reported', () => {
+    const findings = detectGatingChanges(fileDiff(SERVICE, [
+      '     vlog(brlog.trace, "list_kafka_connections: {}", req);',
+      '+',
+      '+    utils::check_license(_feature_table.local());',
+      ' ',
+      '     auto& kcs = _kafka_connections_service.local();'
+    ]))
+    expect(findings).toEqual([expect.objectContaining({
+      surface: 'enterprise-feature',
+      name: SERVICE,
+      change_kind: 'inline-license-check-added'
+    })])
+    expect(findings[0].affected_pages).toHaveLength(1)
+    expect(findings[0].summary).toMatch(/an inline license check/)
+    expect(findings[0].summary).toMatch(/enterprise-features\.yml/)
+  })
+
+  test('a should_sanction() condition is a check too', () => {
+    expect(kinds(fileDiff('src/v/cluster/topics_frontend.cc', [
+      '+    if (_features.local().should_sanction()) {'
+    ]))).toEqual([['inline-license-check-added', 'src/v/cluster/topics_frontend.cc']])
+  })
+
+  test('the British spelling check_licence is a check too', () => {
+    expect(kinds(fileDiff(SERVICE, [
+      '+    check_licence(rq);'
+    ]))).toEqual([['inline-license-check-added', SERVICE]])
+    expect(kinds(fileDiff(SERVICE, [
+      '+void check_licence(const request_t& rq) {'
+    ]))).toEqual([])
+  })
+
+  test('a removed check is reported', () => {
+    const findings = detectGatingChanges(fileDiff(SERVICE, ['-    utils::check_license(_feature_table.local());']))
+    expect(findings.map((f) => f.change_kind)).toEqual(['inline-license-check-removed'])
+    expect(findings[0].summary).toMatch(/only moved/)
+  })
+
+  test('a check that moves or is reformatted within a file is not reported', () => {
+    expect(kinds(fileDiff(SERVICE, [
+      '-    utils::check_license(_feature_table.local());',
+      '     auto& kcs = _kafka_connections_service.local();',
+      '+    utils::check_license(',
+      '+      _feature_table.local());'
+    ]))).toEqual([])
+  })
+
+  test('several added checks in one file are one finding that counts them', () => {
+    const findings = detectGatingChanges(fileDiff('src/v/redpanda/admin/security.cc', [
+      '+          check_license(features::enterprise_error_message::acl_with_rbac());',
+      '+          check_license(features::enterprise_error_message::acl_with_rbac());'
+    ]))
+    expect(findings).toHaveLength(1)
+    expect(findings[0].summary).toMatch(/2 inline license checks/)
+  })
+
+  test('counts every call on a line, so a removed call beside a kept one is reported', () => {
+    const removed = detectGatingChanges(fileDiff(SERVICE, [
+      '-    check_license(a); check_license(b);',
+      '+    check_license(a);'
+    ]))
+    expect(removed).toHaveLength(1)
+    expect(removed[0].change_kind).toBe('inline-license-check-removed')
+    const reformatted = detectGatingChanges(fileDiff(SERVICE, [
+      '-    check_license(a); check_license(b);',
+      '+    check_license(a);',
+      '+    check_license(b);'
+    ]))
+    expect(reformatted).toEqual([])
+  })
+
+  test('declarations, definitions and comments are not checks', () => {
+    expect(kinds(fileDiff('src/v/redpanda/admin/services/utils.cc', [
+      '+void check_license(const features::feature_table& ft) {',
+      '+    // check_license(ft) throws when the license is missing'
+    ]))).toEqual([])
+    expect(kinds(fileDiff('src/v/features/feature_table.cc', [
+      '+bool feature_table::should_sanction() const {'
+    ]))).toEqual([])
+    expect(kinds(fileDiff('src/v/redpanda/admin/server.h', [
+      '+    void check_license(const ss::sstring& msg) const;'
+    ]))).toEqual([])
+  })
+
+  test('a declaration behind an attribute or specifier is not a check', () => {
+    expect(kinds(fileDiff('src/v/features/feature_table.h', [
+      '+    [[nodiscard]] bool should_sanction() const;',
+      '+    constexpr bool should_sanction() const;',
+      '+    friend void check_license(const feature_table& ft);'
+    ]))).toEqual([])
+  })
+
+  test('a trailing comment that names the function is not a check', () => {
+    expect(kinds(fileDiff(SERVICE, [
+      '+    int x = 1; // check_license(ft) is done by the caller'
+    ]))).toEqual([])
+    expect(kinds(fileDiff(SERVICE, [
+      '+    utils::check_license(_feature_table.local()); // throws without a license'
+    ]))).toEqual([['inline-license-check-added', SERVICE]])
+  })
+
+  test('tests and files outside src/v are not read', () => {
+    const line = ['+    utils::check_license(_feature_table.local());']
+    expect(kinds(fileDiff('src/v/redpanda/admin/tests/cluster_test.cc', line))).toEqual([])
+    expect(kinds(fileDiff('src/v/cluster/tests/license_fixture.h', line))).toEqual([])
+    expect(kinds(fileDiff('src/v/features/feature_table_test.cc', line))).toEqual([])
+    expect(kinds(fileDiff('src/go/rpk/pkg/cli/cluster/license.go', line))).toEqual([])
+    expect(kinds(fileDiff('tests/rptest/tests/license_test.py', line))).toEqual([])
   })
 })

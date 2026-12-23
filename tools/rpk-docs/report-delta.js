@@ -330,7 +330,11 @@ function generateRpkDiff(oldTree, newTree, options = {}) {
           type: flag.type,
           description: flag.description,
           default: flag.default,
-          introducedInVersion: newVersion
+          introducedInVersion: newVersion,
+          // The plugin defines this flag: rpk marks it in the tree, or it was
+          // read from the plugin's own help onto the plugin root. The stamp
+          // uses it to tell these from flags rpk defines on a plugin root.
+          ...((flag.from_plugin === true || flag.plugin_global === true) && { from_plugin: true })
         })
       }
     }
