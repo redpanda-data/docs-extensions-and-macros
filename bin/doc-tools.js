@@ -2028,6 +2028,9 @@ automation
  * - For local charts: Chart directory must contain Chart.yaml
  * - README.md file in chart directory (optional but recommended)
  * - helm-docs and pandoc must be installed
+ * - To convert links: a docs checkout with Antora installed (npm install in redpanda-data/docs),
+ *   plus a checkout of each --lender component. Running from a directory that holds antora.yml
+ *   turns conversion on
  */
 automation
   .command('helm-spec')
@@ -2038,7 +2041,9 @@ automation
   .option('--readme <file>', 'Relative README.md path inside each chart dir', 'README.md')
   .option('--output-dir <dir>', 'Where to write generated AsciiDoc files', 'modules/reference/pages')
   .option('--output-suffix <suffix>', 'Suffix to append to each chart name', '-helm-spec.adoc')
-  .action((opts) => {
+  .option('--docs-root <dir>', 'Docs checkout whose pages docs.redpanda.com URLs are converted into xrefs against (default: the current directory when it holds antora.yml)')
+  .option('--lender <path...>', 'Other component checkouts read into the same catalog, so URLs that point at their pages become component-qualified xrefs (for example ../rp-connect-docs)')
+  .action(async (opts) => {
     verifyHelmDependencies()
 
     let root = opts.chartDir
@@ -2128,6 +2133,26 @@ automation
     const outDir = path.resolve(opts.outputDir)
     fs.mkdirSync(outDir, { recursive: true })
 
+    // The charts' value comments carry absolute docs.redpanda.com URLs, most
+    // of them to /current/. Convert them against the docs checkout, as
+    // crd-spec does, so that a page on a version branch links to its own
+    // version's pages. Left as URLs, the url-to-xref extension resolves them
+    // at site build time to the latest version, whatever version the page is
+    // in. A URL that matches no page in the checkout is left as written and
+    // listed.
+    const docsRoot = opts.docsRoot
+      ? path.resolve(opts.docsRoot)
+      : (fs.existsSync(path.join(process.cwd(), 'antora.yml')) ? process.cwd() : null)
+    const lenders = (opts.lender || []).map((dir) => path.resolve(dir))
+    if (!docsRoot && lenders.length) {
+      console.error('Error: --lender needs a docs checkout to convert against: run inside a docs checkout or pass --docs-root')
+      process.exit(1)
+    }
+    if (!docsRoot) {
+      console.warn('⚠️ No docs checkout to map against (pass --docs-root); docs.redpanda.com URLs are left as written.')
+    }
+
+    const written = []
     for (const chartPath of charts) {
       const name = path.basename(chartPath)
       console.log(`Processing chart "${name}"…`)
@@ -2204,11 +2229,31 @@ automation
       const helmMarker = generatedMarker('helm-docs', `the ${name} chart's values.yaml and README in redpanda-data/operator-enterprise`) + '\n\n'
       doc = helmMarker + doc
       fs.writeFileSync(outFile, doc, 'utf8')
+      written.push(outFile)
 
       console.log(`Done: Wrote ${outFile}`)
     }
 
     if (tmpClone) fs.rmSync(tmpClone, { recursive: true, force: true })
+
+    // The catalog is built after every chart page is written, so a URL to a
+    // section this run added, or to a chart page written later in the loop,
+    // resolves on the first run.
+    if (docsRoot) {
+      const { buildDocsResolverContext, describeResolverContext, convertDocsLinksInFile, formatDocsLinkReport } =
+        require('../cli-utils/docs-links-to-xrefs.js')
+      let linkContext
+      try {
+        linkContext = await buildDocsResolverContext(docsRoot, { lenders })
+      } catch (err) {
+        console.error(`Error: Cannot map docs URLs to xrefs: ${err.message}. The chart pages were written with their docs URLs left as written.`)
+        process.exit(1)
+      }
+      console.log(describeResolverContext(linkContext, docsRoot))
+      for (const outFile of written) {
+        console.log(formatDocsLinkReport(convertDocsLinksInFile(outFile, linkContext), outFile, linkContext))
+      }
+    }
   })
 
 /**
@@ -3535,6 +3580,7 @@ programCli
   .option('--skip-rules <list>', 'Comma-separated rule ids to skip')
   .option('--only-rules <list>', 'Comma-separated rule ids to run exclusively')
   .option('--reviewed <file>', 'Diff mode: skip declarations whose fingerprint is listed in <file> (already reviewed on an earlier push)')
+  .option('--closed <file>', 'Diff mode: declaration keys a review on this PR already closed (one per line). A touched declaration with one of these keys is not reviewed again and is reported under summary.closedChangedDeclarations')
   .option('--reviewer-comments <file>', 'Diff mode: skip declarations whose text a human reviewer wrote in one of the comment bodies in <file> (a JSON array of strings)')
   .option('--strict', 'Exit 1 when any error-severity finding exists (default: always exit 0 - suggest, never block)')
   .option('--list-rules', 'Print every rule (id, surfaces, severity, description, why, standard) and exit. Honors --surface and --format.')
@@ -3721,6 +3767,52 @@ programCli
     const result = declaredChanges(body)
     if (result.declared && options.output) fs.writeFileSync(options.output, result.text)
     console.log(JSON.stringify({ declared: result.declared, sections: result.sections, hash: result.hash }))
+  })
+
+/**
+ * build-review
+ *
+ * @description
+ * Builds the one PR review the doc-strings review workflow posts per run,
+ * from the findings.json its model writes and the lint report it ran on:
+ * one inline comment per issue, style findings kept for the job summary,
+ * declarations already reviewed on the PR never commented on again, lines
+ * mapped from the merge commit to the PR head and checked against the PR's
+ * hunks, and every suggestion re-linted before it is posted. Writes
+ * review.json, review-fallback.json (every comment in the body, for a 422),
+ * keys.txt and summary.md, and prints what it decided as one JSON line. A
+ * missing or unreadable findings.json exits 1 and closes nothing.
+ *
+ * @why
+ * The model only writes findings.json. How many comments a run posts, where
+ * they anchor, and which declarations it closes are decided here,
+ * mechanically, and the eval runs the same code the workflow does.
+ *
+ * @example
+ * # What the doc-strings review runs after its Claude step
+ * npx doc-tools build-review --findings findings.json --lint lint-findings.json \
+ *   --closed closed.txt --base "$BASE" --head-sha "$HEAD_SHA" \
+ *   --self-check-base "$BASE" --out-dir "$RUNNER_TEMP/review"
+ */
+programCli
+  .command('build-review')
+  .description('Build the doc-strings PR review (one comment per issue) from the review model\'s findings.json')
+  .requiredOption('--findings <file>', 'findings.json the review model wrote (a missing or unreadable file exits 1 and closes nothing)')
+  .requiredOption('--lint <file>', 'lint-findings.json the review ran on (lint-strings --diff --format json)')
+  .option('--repo <path>', 'Checkout the lint ran on', '.')
+  .option('--closed <file>', 'Declaration keys already closed on the PR (its markers and the cached keys)')
+  .option('--base <ref>', 'Take the PR\'s hunks from git diff <base>...<head-ref>, the commits the lint ran on')
+  .option('--pr-files <file>', 'Take the hunks from gh api --paginate repos/OWNER/REPO/pulls/N/files output instead of --base')
+  .option('--head-ref <ref>', 'Commit holding the PR head (default: HEAD^2 on a merge commit, otherwise HEAD)')
+  .option('--head-sha <sha>', 'PR head SHA, sent as the review\'s commit_id')
+  .option('--committable <bool>', 'Carry rewrites in suggestion blocks (true) or text blocks (false)', 'true')
+  .option('--style-comments <bool>', 'Also post style-tier findings inline', 'false')
+  .option('--self-check-base <ref>', 'Apply every suggestion to a scratch worktree and re-lint against this base; a suggestion that adds a warning loses its block')
+  .option('--surface <list>', 'Surfaces for the self-check lint (default: all)')
+  .option('--out-dir <dir>', 'Where to write review.json, review-fallback.json, keys.txt and summary.md', '.')
+  .action((options) => {
+    const { runCli } = require('../tools/doc-strings-review')
+    process.exit(runCli(options))
   })
 
 /**

@@ -1,5 +1,77 @@
 # Changelog
 
+## [5.76.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.76.0...v5.76.1) (2026-12-21)
+
+
+### Reusable workflows and CI
+
+* remove the Owner Merge caller ([#603](https://github.com/redpanda-data/docs-extensions-and-macros/issues/603)) ([951d575](https://github.com/redpanda-data/docs-extensions-and-macros/commit/951d575ac4981479f9253a96c72e1feb6d498b59))
+
+## [5.76.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.75.1...v5.76.0) (2026-12-18)
+
+
+### Features
+
+* **doc-strings-review:** one review per PR, one comment per issue ([#489](https://github.com/redpanda-data/docs-extensions-and-macros/issues/489)) ([af70005](https://github.com/redpanda-data/docs-extensions-and-macros/commit/af7000542a3418c92ce9127722259a1e6bc1bb87))
+
+## [5.75.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.75.0...v5.75.1) (2026-12-17)
+
+
+### Bug fixes
+
+* **helm-spec:** convert docs URLs to xrefs against the docs checkout ([#601](https://github.com/redpanda-data/docs-extensions-and-macros/issues/601)) ([d4992f4](https://github.com/redpanda-data/docs-extensions-and-macros/commit/d4992f41388e605052874368fca669e089f8c266))
+
+## [5.75.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.74.0...v5.75.0) (2026-12-16)
+
+
+### Features
+
+* add property catalog macro and reference page filter bar ([#512](https://github.com/redpanda-data/docs-extensions-and-macros/issues/512)) ([e42c655](https://github.com/redpanda-data/docs-extensions-and-macros/commit/e42c6556cea94271b18a27e7836f92302afac909))
+
+
+### Bug fixes
+
+* **docs-pr-review:** pin claude-skill to [#587](https://github.com/redpanda-data/docs-extensions-and-macros/issues/587)'s merge SHA ([#600](https://github.com/redpanda-data/docs-extensions-and-macros/issues/600)) ([877e279](https://github.com/redpanda-data/docs-extensions-and-macros/commit/877e2795f64c23a38489ad56cadfcc4c2ac3eea9))
+
+## [5.74.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.73.0...v5.74.0) (2026-12-14)
+
+
+### Features
+
+* adopt the meaning badges in macros and templates ([#511](https://github.com/redpanda-data/docs-extensions-and-macros/issues/511)) ([bf4b8ba](https://github.com/redpanda-data/docs-extensions-and-macros/commit/bf4b8ba4ac4dabf5e3e5128a3123ab19034933a4))
+
+
+### Bug fixes
+
+* **rpcn:** wait for a fresh release's docs asset, and keep Bloblang's Cloud flag honest ([#547](https://github.com/redpanda-data/docs-extensions-and-macros/issues/547)) ([47ef28a](https://github.com/redpanda-data/docs-extensions-and-macros/commit/47ef28a1f7a4b12be4c99138edf878217f2895ee))
+
+## [5.73.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.72.0...v5.73.0) (2026-12-14)
+
+
+### Features
+
+* add a metrics surface to the overrides audit ([#535](https://github.com/redpanda-data/docs-extensions-and-macros/issues/535)) ([8368b92](https://github.com/redpanda-data/docs-extensions-and-macros/commit/8368b92fc7f2ba4f5f22fdec8c95bd86d1724a6c))
+* enforce the metrics schemas where the files are written ([#539](https://github.com/redpanda-data/docs-extensions-and-macros/issues/539)) ([2c3bc17](https://github.com/redpanda-data/docs-extensions-and-macros/commit/2c3bc17fc310bf7c872a0dbb040971a71ed5bb5d))
+* **reference-values:** --diff fails only on lines the branch changed ([#550](https://github.com/redpanda-data/docs-extensions-and-macros/issues/550)) ([46d95e6](https://github.com/redpanda-data/docs-extensions-and-macros/commit/46d95e6285ea3d649815dfa30384d88bf4c331cf))
+* **rpk-docs:** DOC-2736 add --resave-snapshot for overrides-only re-renders ([#580](https://github.com/redpanda-data/docs-extensions-and-macros/issues/580)) ([a1b8ef5](https://github.com/redpanda-data/docs-extensions-and-macros/commit/a1b8ef55079c51be5eada28c5a3c6aec593eb3f4))
+* **rpk-docs:** list new command groups in the stub sync summary ([#570](https://github.com/redpanda-data/docs-extensions-and-macros/issues/570)) ([9ebbb6a](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9ebbb6a704b8fd7ae8d2b5991b27c7fa1177ccd1))
+
+
+### Bug fixes
+
+* **rpk-docs:** close code spans before a possessive, and keep plugin names whole ([#562](https://github.com/redpanda-data/docs-extensions-and-macros/issues/562)) ([e95c941](https://github.com/redpanda-data/docs-extensions-and-macros/commit/e95c941d301b960fe56d804d864816dea4a7b39e))
+* **rpk-docs:** keep dot-folder paths and quoted flag values whole ([#565](https://github.com/redpanda-data/docs-extensions-and-macros/issues/565)) ([a1b0b84](https://github.com/redpanda-data/docs-extensions-and-macros/commit/a1b0b84a9e5aac4c89b70ef3ff7a805f0300ebad))
+* **rpk-docs:** override validation and section handling ([#583](https://github.com/redpanda-data/docs-extensions-and-macros/issues/583)) ([80fd13d](https://github.com/redpanda-data/docs-extensions-and-macros/commit/80fd13d1f017ced08a4f02e17e71f960bd52bc6e))
+* **rpk-docs:** plugin handling integrity ([#582](https://github.com/redpanda-data/docs-extensions-and-macros/issues/582)) ([e406f59](https://github.com/redpanda-data/docs-extensions-and-macros/commit/e406f599fef09763189743a11057ac0bf0a3a461))
+* **rpk-docs:** quick generator rendering fixes ([#581](https://github.com/redpanda-data/docs-extensions-and-macros/issues/581)) ([bd9b115](https://github.com/redpanda-data/docs-extensions-and-macros/commit/bd9b1152ec5972ef3f20e9c0388755b9c984ea74))
+* **rpk-docs:** structural formatter fixes ([#585](https://github.com/redpanda-data/docs-extensions-and-macros/issues/585)) ([9d9030a](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9d9030a9a86a54b9361cb27e7788f99bc80495ca))
+* **vendor:** sync Vale styles and page templates from docs-team-standards ([#597](https://github.com/redpanda-data/docs-extensions-and-macros/issues/597)) ([4640aa3](https://github.com/redpanda-data/docs-extensions-and-macros/commit/4640aa3f0e6e95d9b3453f6f0a3fef62cad36445))
+
+
+### Reusable workflows and CI
+
+* **docs-pr-review:** Sonnet for every pass, a 50-turn limit, and ADP traces ([#587](https://github.com/redpanda-data/docs-extensions-and-macros/issues/587)) ([bde80b7](https://github.com/redpanda-data/docs-extensions-and-macros/commit/bde80b7067ee1f2294166d237d3d63df33fabb79))
+
 ## [5.72.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.71.0...v5.72.0) (2026-12-12)
 
 

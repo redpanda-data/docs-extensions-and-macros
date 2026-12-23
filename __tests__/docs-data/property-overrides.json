@@ -181,6 +181,10 @@
     "cloud_io_admission_control_reservation": {
       "version": "v26.2.1"
     },
+    "cloud_migration_retain_tsv1_segments_until_migration_complete": {
+      "description": "Keeps a topic's `tiered_v1` data in object storage until every partition of the topic has migrated to `cloud` or `tiered_v2`. If a migration fails, you can back out of it by deleting the topic and then recovering it as a `tiered_v1` topic with `redpanda.remote.recovery`. You can back out only while Redpanda retains the data. Recovery restores only the data that each partition had in object storage when its migration began, so you lose anything written after that. Back out only as an emergency measure for a problem that the migration caused. Redpanda never deletes the `tiered_v1` data that a partition stops using after it finishes migrating but before every partition of the topic has migrated. This data continues to accrue storage costs, and Redpanda doesn't provide a way to identify or remove it. If you don't need a way to back out of a migration, disable this property before you start the migration. Applies only to partitions that start migrating after you enable this property.",
+      "upstream_ref": "redpanda-data/streaming-enterprise#1663"
+    },
     "cloud_storage_access_key": {
       "description": "AWS or GCP access key. This access key is part of the credentials that Redpanda requires to authenticate with object storage services for Tiered Storage. This access key is used with the `cloud_storage_secret_key` to form the complete credentials required for authentication.\nTo authenticate using IAM roles, see `cloud_storage_credentials_source`.",
       "links": {
@@ -445,12 +449,6 @@
     "cloud_storage_throughput_limit_percent": {
       "description": "Maximum throughput used by Tiered Storage per broker expressed as a percentage of the disk bandwidth. If the server has several disks, Redpanda uses the one that stores the Tiered Storage cache. Even if Tiered Storage is allowed to use the full bandwidth of the disk (100%), it won't necessarily use it in full. The actual usage depends on your workload and the state of the Tiered Storage cache. This setting is a safeguard that prevents Tiered Storage from using too many system resources: it is not a performance tuning knob."
     },
-    "cloud_storage_topic_purge_grace_period_ms": {
-      "description": "Grace period during which the purger refuses to purge the topic.",
-      "retirement_pending": {
-        "reason": "The only difference between the two texts is 'refuses' versus 'will refuse', which is a minor verb-tense choice describing conditional behavior, not the kind of unshipped roadmap language the writing standard bans. Since the source text is now equal in substance and quality to the override, the override no longer provides value and can be retired."
-      }
-    },
     "cloud_storage_upload_ctrl_d_coeff": {
       "description": "Derivative coefficient for upload PID controller."
     },
@@ -643,6 +641,9 @@
     "cloud_topics_reconciliation_target_fill_ratio": {
       "version": "v26.1.1"
     },
+    "cloud_topics_reconciliation_tiered_v2_max_interval": {
+      "version": "v26.3.2"
+    },
     "cloud_topics_short_term_gc_backoff_interval": {
       "description": "The interval, in milliseconds, between invocations of the L0 garbage collection work loop when no progress is being made or errors are occurring.\n\nL0 (level-zero) objects are short-term data objects in Tiered Storage that are periodically garbage collected. When GC encounters errors or cannot make progress (for example, if there are no objects eligible for deletion), this backoff interval prevents excessive retries.\n\nIncrease this value to reduce system load when GC cannot make progress. Decrease it if you need faster retry attempts after transient errors.",
       "version": "v25.3.3"
@@ -688,6 +689,10 @@
     "compaction.strategy": {
       "description": "Specifies the strategy used to determine which records to remove during log compaction. The compaction strategy controls how Redpanda identifies and removes duplicate records while preserving the latest value for each key.",
       "config_scope": "topic"
+    },
+    "compaction_ctrl_backlog_size": {
+      "description": "Target amount of data, in bytes, waiting to be compacted on each shard. When the backlog grows past this size, Redpanda gives compaction more CPU time. If not set, Redpanda takes 10% of the free space in the data directory at startup and splits it evenly across shards.",
+      "upstream_ref": "redpanda-data/streaming-enterprise#1402"
     },
     "compaction_ctrl_update_interval_ms": {
       "description": "The interval (in milliseconds) for updating the controller responsible for compaction tasks. The controller uses this interval to decide how to prioritize background compaction work, which is essential for maintaining efficient storage use.\n\nThis is an internal-only configuration and should be enabled only after consulting with Redpanda support.",
@@ -1211,7 +1216,10 @@
       "config_scope": "cluster"
     },
     "iceberg_enabled": {
-      "description": "Enables the translation of topic data into Iceberg tables. Setting `iceberg_enabled` to `true` activates the feature at the cluster level, but each topic must also set the `redpanda.iceberg.enabled` topic-level property to `true` to use it. If `iceberg_enabled` is set to `false`, then the feature is disabled for all topics in the cluster, overriding any topic-level settings.",
+      "description": "Enables the translation of topic data into Iceberg tables. Setting `iceberg_enabled` to `true` activates the feature at the cluster level. Each topic must also set the `redpanda.iceberg.mode` topic-level property to a value other than `disabled`. When `iceberg_enabled` is `false`, Redpanda disables the feature for all topics and ignores topic-level settings.",
+      "links": {
+        "`redpanda.iceberg.mode`": "#redpanda.iceberg.mode"
+      },
       "config_scope": "cluster"
     },
     "iceberg_invalid_record_action": {
@@ -3107,14 +3115,6 @@
         "false",
         "disabled"
       ]
-    },
-    "compaction_ctrl_backlog_size": {
-      "description": "Target amount of data, in bytes, waiting to be compacted on each shard. When the backlog grows past this size, Redpanda gives compaction more CPU time. If not set, Redpanda takes 10% of the free space in the data directory at startup and splits it evenly across shards.",
-      "upstream_ref": "redpanda-data/streaming-enterprise#1402"
-    },
-    "cloud_migration_retain_tsv1_segments_until_migration_complete": {
-      "description": "Keeps a topic's `tiered_v1` data in object storage until every partition of the topic has migrated to `cloud` or `tiered_v2`. If a migration fails, you can back out of it by deleting the topic and then recovering it as a `tiered_v1` topic with `redpanda.remote.recovery`. You can back out only while Redpanda retains the data. Recovery restores only the data that each partition had in object storage when its migration began, so you lose anything written after that. Back out only as an emergency measure for a problem that the migration caused. Redpanda never deletes the `tiered_v1` data that a partition stops using after it finishes migrating but before every partition of the topic has migrated. This data continues to accrue storage costs, and Redpanda doesn't provide a way to identify or remove it. If you don't need a way to back out of a migration, disable this property before you start the migration. Applies only to partitions that start migrating after you enable this property.",
-      "upstream_ref": "redpanda-data/streaming-enterprise#1663"
     }
   }
 }
