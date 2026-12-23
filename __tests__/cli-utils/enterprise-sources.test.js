@@ -263,6 +263,31 @@ describe('enterprise-sources', () => {
       expect(sources.failedSources).toHaveLength(0);
     });
 
+    describe('cluster properties declared in several headers', () => {
+      const dir = `${RAW}/redpanda-data/streaming-enterprise/dev/src/v/config`;
+      const files = {
+        [`${dir}/configuration.h`]: '#include "config/property.h"\n#include "config/kafka_config.h"\n#include "config/raft_config.h"\n',
+        [`${dir}/kafka_config.h`]: 'struct kafka_config {};',
+        [`${dir}/raft_config.h`]: 'struct raft_config {};'
+      };
+
+      it('reads every group header that configuration.h includes', async () => {
+        const fetchImpl = jest.fn(async (url) => okResponse(files[url] || ''));
+        const sources = await loadEnterpriseSources(baseOptions, { fetchImpl, token: null, sleep: noSleep });
+
+        expect(sources.configurationHeader).toBe(Object.values(files).join('\n'));
+        expect(sources.failedSources).toHaveLength(0);
+      });
+
+      it('returns no header if one of them cannot be read', async () => {
+        const fetchImpl = jest.fn(async (url) => url.endsWith('/raft_config.h') ? errorResponse(404) : okResponse(files[url] || ''));
+        const sources = await loadEnterpriseSources(baseOptions, { fetchImpl, token: null, sleep: noSleep });
+
+        expect(sources.configurationHeader).toBeUndefined();
+        expect(sources.failedSources).toHaveLength(1);
+      });
+    });
+
     it('skips the connect info.csv fetch with skipConnect', async () => {
       const fetchImpl = jest.fn(async (url) => okResponse(`content of ${url}`));
       const sources = await loadEnterpriseSources({ ...baseOptions, skipConnect: true }, { fetchImpl, token: null, sleep: noSleep });

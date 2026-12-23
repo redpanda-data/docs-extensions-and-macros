@@ -6,10 +6,10 @@ const {
   detectGatingChanges,
   buildDocImpact,
   enterprisePropertyNames,
-  ENUM_HEADER,
-  CONFIG_HEADER,
-  CONFIG_SOURCE
-} = require('../../../tools/enterprise-features/detect-gating-changes')
+  ENUM_HEADER } = require('../../../tools/enterprise-features/detect-gating-changes')
+
+const CONFIG_HEADER = 'src/v/config/configuration.h'
+const CONFIG_SOURCE = 'src/v/config/configuration.cc'
 
 const fixture = (name) => fs.readFileSync(path.join(__dirname, '..', '..', 'fixtures', 'enterprise-gating', name), 'utf8')
 
@@ -768,5 +768,54 @@ describe('detectGatingChanges: inline license checks', () => {
     expect(kinds(fileDiff('src/v/features/feature_table_test.cc', line))).toEqual([])
     expect(kinds(fileDiff('src/go/rpk/pkg/cli/cluster/license.go', line))).toEqual([])
     expect(kinds(fileDiff('tests/rptest/tests/license_test.py', line))).toEqual([])
+  })
+})
+
+describe('detectGatingChanges: cluster properties grouped into several files', () => {
+  const fileDiff = (path, hunkLines) => [
+    `diff --git a/${path} b/${path}`,
+    `--- a/${path}`,
+    `+++ b/${path}`,
+    '@@ -10,6 +10,6 @@',
+    ...hunkLines,
+    ''
+  ].join('\n')
+  const initializer = (sign, store, restricted) => [
+    '  , audit_enabled(', `      ${store},`, `      ${restricted},`, '      "audit_enabled",', '      "Enable audit logging.",'
+  ].map((l) => sign + l)
+  const kinds = (diff) => detectGatingChanges(diff, { enterpriseNames: ['audit_enabled'] }).map((f) => [f.change_kind, f.name])
+
+  test('a wrapper added in a group header is reported with its file', () => {
+    const findings = detectGatingChanges(fileDiff('src/v/config/security_config.h', [
+      '-    property<bool> audit_enabled;', '+    enterprise<property<bool>> audit_enabled;'
+    ]))
+    expect(findings).toEqual([expect.objectContaining({ name: 'audit_enabled', change_kind: 'enterprise-gate-added' })])
+    expect(findings[0].summary).toContain('src/v/config/security_config.h')
+  })
+
+  test('a restricted value changed in a group source is reported', () => {
+    expect(kinds(fileDiff('src/v/config/security_config.cc', [
+      '   , audit_enabled(', '       store,', '-      true,', '+      false,', '       "audit_enabled",'
+    ]))).toEqual([['enterprise-restricted-value-changed', 'audit_enabled']])
+  })
+
+  test('a property that moves to another file is not reported', () => {
+    expect(kinds([
+      fileDiff('src/v/config/configuration.h', ['-    enterprise<property<bool>> audit_enabled;']),
+      fileDiff('src/v/config/configuration.cc', initializer('-', '*this', 'true')),
+      fileDiff('src/v/config/security_config.h', ['+    enterprise<property<bool>> audit_enabled;']),
+      fileDiff('src/v/config/security_config.cc', initializer('+', 'store', 'true'))
+    ].join(''))).toEqual([])
+  })
+
+  test('a restricted value that changes in a move is reported', () => {
+    expect(kinds([
+      fileDiff('src/v/config/configuration.cc', initializer('-', '*this', 'true')),
+      fileDiff('src/v/config/security_config.cc', initializer('+', 'store', 'false'))
+    ].join(''))).toEqual([['enterprise-restricted-value-changed', 'audit_enabled']])
+  })
+
+  test('node_config is not a cluster config file', () => {
+    expect(kinds(fileDiff('src/v/config/node_config.h', ['+    enterprise<property<bool>> audit_enabled;']))).toEqual([])
   })
 })

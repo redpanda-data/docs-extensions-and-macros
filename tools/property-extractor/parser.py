@@ -353,7 +353,8 @@ def parse_cpp_source(treesitter_parser, cpp_language, source_code):
             { "value": "legacy_default<bool>{false, legacy_version{16}}", "type": "_" },
         ]
 
-    (the initial `*this` is intentionally skipped).
+    (the initial `*this` or `store`, the config_store that the property registers
+    with, is intentionally skipped).
     """
     query = cpp_language.query(SOURCE_QUERY)
     tree = treesitter_parser.parse(source_code)
@@ -400,9 +401,9 @@ def parse_cpp_source(treesitter_parser, cpp_language, source_code):
             # Skip the first argument if it's the context pointer (*this)
             if not seen_first_argument:
                 seen_first_argument = True
-                if raw_value == "*this":
-                    continue  # do not store *this
-                # If the first argument is not *this (weird edge case), fall through and record it.
+                if raw_value in ("*this", "store"):
+                    continue  # do not store the config_store
+                # If the first argument is not the config_store (weird edge case), fall through and record it.
 
             param = dict(value=raw_value, type=node.type or "_")
             normalized_param = __normalize_param(
