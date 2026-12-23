@@ -1,5 +1,12 @@
 # Changelog
 
+## [5.77.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.77.0...v5.77.1) (2026-12-23)
+
+
+### Bug fixes
+
+* **rpk-docs:** end an enumeration at the item after "or" or "and" ([#607](https://github.com/redpanda-data/docs-extensions-and-macros/issues/607)) ([8a84ae0](https://github.com/redpanda-data/docs-extensions-and-macros/commit/8a84ae0285e57ab710d294613d0a0307f64cedb0))
+
 ## [5.77.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.76.1...v5.77.0) (2026-12-23)
 
 
