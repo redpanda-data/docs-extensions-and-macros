@@ -1,5 +1,13 @@
 # Changelog
 
+## [5.77.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.76.1...v5.77.0) (2026-12-23)
+
+
+### Features
+
+* **doc-tools:** add get-connect-version command ([#491](https://github.com/redpanda-data/docs-extensions-and-macros/issues/491)) ([fb7c9f9](https://github.com/redpanda-data/docs-extensions-and-macros/commit/fb7c9f95598bd6e8153973dedcf2b8838231d7d2))
+* **rpk-docs:** render-level output checks ([#584](https://github.com/redpanda-data/docs-extensions-and-macros/issues/584)) ([a6276f5](https://github.com/redpanda-data/docs-extensions-and-macros/commit/a6276f5802d8b31547d764d5e91d4e527edf64a8))
+
 ## [5.76.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.76.0...v5.76.1) (2026-12-21)
 
 
