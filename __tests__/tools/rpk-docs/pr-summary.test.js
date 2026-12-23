@@ -149,3 +149,25 @@ describe('computeDescriptionCoverage', () => {
     expect(computeDescriptionCoverage(tree, overrides)).toEqual([])
   })
 })
+
+describe('generatePRSummary upstream typo warnings', () => {
+  const base = { rpkVersion: 'v26.3.1', commandCount: 1, filesGenerated: 1, outputDir: 'modules/reference/pages/rpk' }
+
+  test('lists likely help-text typos and routes them upstream', () => {
+    const summary = generatePRSummary({
+      ...base,
+      helpTextTypos: [
+        { command: 'rpk group describe', kind: 'dash before a flag name', text: 'run with –verbose for more info' },
+        { command: 'rpk security acl create', flag: '--deny-host', kind: 'doubled word', text: 'Hosts from from access | denied' }
+      ]
+    })
+    expect(summary).toContain('### Possible typos in the rpk help text')
+    expect(summary).toContain('redpanda-data/streaming-enterprise')
+    expect(summary).toContain('| `rpk group describe` | dash before a flag name | run with –verbose for more info |')
+    expect(summary).toContain('| `rpk security acl create --deny-host` | doubled word | Hosts from from access \\| denied |')
+  })
+
+  test('says nothing when there are none', () => {
+    expect(generatePRSummary({ ...base, helpTextTypos: [] })).not.toContain('Possible typos')
+  })
+})
