@@ -3637,9 +3637,9 @@ programCli
  * Find enterprise gating changes in a Redpanda core diff that no doc string
  * announces: a value added to or removed from license_required_feature in
  * src/v/features/enterprise_features.h, a property wrapped in or unwrapped
- * from config::enterprise<> in src/v/config/configuration.h, or a changed
- * restricted value of an enterprise<> property in
- * src/v/config/configuration.cc. Prints them as a
+ * from config::enterprise<> in a cluster config header in src/v/config, or a
+ * changed restricted value of an enterprise<> property in a cluster config
+ * source there. Prints them as a
  * doc-impact report, the JSON the doc-strings review dispatches to the docs
  * team's Jira router, so a licensing change reaches a DOC ticket even when
  * the review has no doc string to look at.
@@ -3660,9 +3660,9 @@ programCli
   .option('--exclude <file>', 'File of already-dispatched findings, one "name change_kind" per line, to leave out of the report')
   .action((options) => {
     const { spawnSync } = require('child_process')
-    const { detectGatingChanges, buildDocImpact, withoutSent, enterprisePropertyNames, ENUM_HEADER, CONFIG_HEADER, CONFIG_SOURCE, SOURCE_ROOT } = require('../tools/enterprise-features/detect-gating-changes')
+    const { detectGatingChanges, buildDocImpact, withoutSent, enterprisePropertyNames, CONFIG_DIR, CONFIG_HEADERS, SOURCE_ROOT } = require('../tools/enterprise-features/detect-gating-changes')
     const empty = { findings: [] }
-    const result = spawnSync('git', ['diff', '--no-color', '--no-ext-diff', `${options.diff}...HEAD`, '--', ENUM_HEADER, CONFIG_HEADER, CONFIG_SOURCE, `${SOURCE_ROOT}*.cc`, `${SOURCE_ROOT}*.h`], {
+    const result = spawnSync('git', ['diff', '--no-color', '--no-ext-diff', `${options.diff}...HEAD`, '--', `${SOURCE_ROOT}*.cc`, `${SOURCE_ROOT}*.h`], {
       cwd: options.repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024
     })
     if (result.status !== 0) {
@@ -3670,11 +3670,13 @@ programCli
       console.log(JSON.stringify(empty))
       return
     }
-    // A configuration.cc change is tied to an enterprise property through
-    // the header at HEAD. Without it, header and enum changes still report.
-    const header = spawnSync('git', ['show', `HEAD:${CONFIG_HEADER}`], { cwd: options.repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
-    if (header.status !== 0) console.error(`git show HEAD:${CONFIG_HEADER} failed in ${options.repo}; configuration.cc changes are not checked: ${(header.stderr || '').trim()}`)
-    const enterpriseNames = header.status === 0 ? enterprisePropertyNames(header.stdout) : []
+    // A changed initializer is tied to an enterprise property through the
+    // headers at HEAD. Without them, header and enum changes still report.
+    const git = (args) => spawnSync('git', args, { cwd: options.repo, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    const tree = git(['ls-tree', '--name-only', 'HEAD', CONFIG_DIR])
+    const headers = (tree.stdout || '').split('\n').filter((p) => CONFIG_HEADERS.test(p)).map((p) => git(['show', `HEAD:${p}`]))
+    if (headers.length === 0 || headers.some((h) => h.status !== 0)) console.error(`Could not read every cluster config header in ${CONFIG_DIR} at HEAD in ${options.repo}; some restricted value changes are not checked`)
+    const enterpriseNames = enterprisePropertyNames(headers.filter((h) => h.status === 0).map((h) => h.stdout).join('\n'))
     let findings = detectGatingChanges(result.stdout, { enterpriseNames })
     if (options.exclude) {
       try {

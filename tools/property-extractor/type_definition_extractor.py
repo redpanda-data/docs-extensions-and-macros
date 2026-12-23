@@ -415,7 +415,7 @@ class TypeDefinitionExtractor:
         # Handles: struct name { ... }, class name { ... }
         # With optional: final, override keywords and inheritance
         struct_decl_pattern = re.compile(
-            r'(?:struct|class)\s+(\w+)\s*(?:final|override)?\s*(?::\s*[^{]+)?\s*\{',
+            r'(?:struct|class)\s+(\w+)\s*(?:final|override)?\s*(?::\s*[^{;]+)?\s*\{',
             re.MULTILINE
         )
 

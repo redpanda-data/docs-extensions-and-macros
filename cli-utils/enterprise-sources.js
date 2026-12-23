@@ -191,6 +191,27 @@ async function resolveLatestConnectRef ({ fetchText, failedSources, warn }) {
 }
 
 /**
+ * Fetch configuration.h and the headers it includes that declare a group of
+ * cluster properties, such as storage_config.h.
+ *
+ * @returns {Promise<string|undefined>} Their contents, or undefined if any of
+ *   them failed to load: a partial list would report the missing properties as
+ *   not license-gated.
+ */
+async function fetchConfigurationHeader (fetchText, tag) {
+  const dir = `${RAW}/redpanda-data/streaming-enterprise/${tag}/src/v/`
+  const main = await fetchText(`${dir}config/configuration.h`, 'core configuration.h')
+  if (main === undefined) return undefined
+  const headers = [main]
+  for (const [, header] of main.matchAll(/^#include "(config\/\w+_config\.h)"$/gm)) {
+    const text = await fetchText(dir + header, `core ${header}`)
+    if (text === undefined) return undefined
+    headers.push(text)
+  }
+  return headers.join('\n')
+}
+
+/**
  * Load every source the enterprise-features validation consumes.
  *
  * The rp-connect-docs antora.yml is deliberately NOT a source anymore:
@@ -221,7 +242,7 @@ async function loadEnterpriseSources (options, deps = {}) {
     ? readLocal(options.registry)
     : await fetchText(`${RAW}/redpanda-data/docs/${options.docsRef}/shared/modules/ROOT/partials/enterprise-features.yml`)
   const coreHeader = await fetchText(`${RAW}/redpanda-data/streaming-enterprise/${options.tag}/src/v/features/enterprise_features.h`, 'core enterprise_features.h')
-  const configurationHeader = await fetchText(`${RAW}/redpanda-data/streaming-enterprise/${options.tag}/src/v/config/configuration.h`, 'core configuration.h')
+  const configurationHeader = await fetchConfigurationHeader(fetchText, options.tag)
 
   let connectRef = options.connectRef
   let infoCsv

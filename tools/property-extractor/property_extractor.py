@@ -726,6 +726,13 @@ def get_treesitter_cpp_parser_and_language(treesitter_dir, destination_path):
     return parser, cpp
 
 
+# Cluster properties are declared in configuration.cc or, grouped by subsystem,
+# in files such as storage_config.cc. node_config.cc has broker properties.
+CLUSTER_CONFIG_PATTERN = re.compile(
+    r"src/v/config/(configuration|(?!node_)\w+_config)\.cc$"
+)
+
+
 def get_files_with_properties(file_pairs, treesitter_parser, cpp_language):
     files_with_properties = []
 
@@ -737,7 +744,6 @@ def get_files_with_properties(file_pairs, treesitter_parser, cpp_language):
 
         # List of file paths to check
         file_paths = [
-            "src/v/config/configuration.cc",
             "src/v/config/node_config.cc",
             "src/v/kafka/client/configuration.cc",
             "src/v/pandaproxy/rest/configuration.cc",
@@ -745,7 +751,9 @@ def get_files_with_properties(file_pairs, treesitter_parser, cpp_language):
         ]
 
         # Check if any of the paths are in fp.implementation
-        if any(path in implementation_value for path in file_paths):
+        if CLUSTER_CONFIG_PATTERN.search(implementation_value) or any(
+            path in implementation_value for path in file_paths
+        ):
             if len(properties) > 0:
                 files_with_properties.append((fp, properties))
 
@@ -1578,7 +1586,7 @@ def _process_example_override(override, overrides_file_path=None):
 def add_config_scope(properties):
     """
     Add a config_scope field to each property based on its defined_in value or property type.
-    'cluster' if defined_in == src/v/config/configuration.cc
+    'cluster' if defined_in matches CLUSTER_CONFIG_PATTERN
     'broker' if defined_in == src/v/config/node_config.cc
     'topic' if is_topic_property == True
     
@@ -1595,7 +1603,7 @@ def add_config_scope(properties):
                 pass
             else:
                 defined_in = prop.get("defined_in", "")
-                if defined_in == "src/v/config/configuration.cc":
+                if CLUSTER_CONFIG_PATTERN.search(defined_in):
                     prop["config_scope"] = "cluster"
                 elif defined_in in ["src/v/config/node_config.cc", 
                                     "src/v/pandaproxy/rest/configuration.cc",

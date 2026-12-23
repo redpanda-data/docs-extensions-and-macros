@@ -241,7 +241,8 @@ function buildMappingPartial (features, enumValues) {
  * @param {object} sources
  * @param {string} sources.registryYaml
  * @param {string} [sources.coreHeader] - enterprise_features.h contents.
- * @param {string} [sources.configurationHeader] - configuration.h contents.
+ * @param {string} [sources.configurationHeader] - Contents of the headers that
+ *   declare the cluster properties.
  * @param {string} [sources.infoCsv] - connect info.csv contents.
  * @param {string} [sources.connectRef] - ref the info.csv was fetched at, for messages.
  * @param {string} [sources.disablePage] - disable-enterprise-features.adoc contents.

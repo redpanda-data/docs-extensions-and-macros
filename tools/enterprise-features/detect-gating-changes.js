@@ -14,10 +14,10 @@
  *     GET /v1/features/enterprise, and the enterprise features registry in
  *     redpanda-data/docs needs an entry under an approved external name;
  *   - a property wrapped in `config::enterprise<>` in
- *     src/v/config/configuration.h: the property becomes (or stops being)
+ *     a cluster config header (CONFIG_HEADERS): the property becomes (or stops being)
  *     license-gated, so the licensing tables and the disable page change;
  *   - a changed restricted value of an enterprise<> property in
- *     src/v/config/configuration.cc: which values need a license changes,
+ *     a cluster config source (CONFIG_SOURCES): which values need a license changes,
  *     with no change to the header or to any doc string;
  *   - a changed `community_core_limit` in src/v/features/enterprise_features.h:
  *     the number of cores a Community Edition cluster may run changes, and the
@@ -56,8 +56,11 @@
  */
 
 const ENUM_HEADER = 'src/v/features/enterprise_features.h'
-const CONFIG_HEADER = 'src/v/config/configuration.h'
-const CONFIG_SOURCE = 'src/v/config/configuration.cc'
+// Cluster properties are declared in configuration.{h,cc} or, grouped by
+// subsystem, in files such as storage_config.{h,cc}.
+const CONFIG_DIR = 'src/v/config/'
+const CONFIG_HEADERS = /^src\/v\/config\/(?:configuration|(?!node_)\w+_config)\.h$/
+const CONFIG_SOURCES = /^src\/v\/config\/(?:configuration|(?!node_)\w+_config)\.cc$/
 const SOURCE_ROOT = 'src/v/'
 
 const LICENSING_OVERVIEW = 'https://docs.redpanda.com/streaming/current/get-started/licensing/overview/'
@@ -218,7 +221,8 @@ function joinStatements (lines) {
 }
 
 /**
- * Names of every property wrapped in enterprise<> in a configuration.h text.
+ * Names of every property wrapped in enterprise<> in the text of the cluster
+ * config headers.
  * @param {string} headerText
  * @returns {string[]}
  */
@@ -233,7 +237,8 @@ function enterprisePropertyNames (headerText) {
 
 /**
  * Properties whose declaration gained or lost the enterprise<> wrapper in
- * configuration.h. A declaration changed in place shows as a -/+ pair with
+ * the cluster config headers. A declaration changed in place, or moved to
+ * another of the headers, shows as a -/+ pair with
  * the same name; the wrapper is on exactly one side. Each side of each hunk
  * (context plus its own changed lines) is joined into statements, so a
  * declaration that wraps across lines is read whole. A wrapped declaration
@@ -280,9 +285,10 @@ function enterprisePropertyChanges (lines) {
 }
 
 /**
- * Enterprise properties whose restricted value changed in configuration.cc.
+ * Enterprise properties whose restricted value changed in the cluster config
+ * sources.
  * An enterprise<> property's initializer takes its restricted value (or a
- * predicate) between `*this` and the property's name literal:
+ * predicate) between `*this` (or `store`) and the property's name literal:
  *
  *     , audit_enabled(
  *       *this,
@@ -295,7 +301,7 @@ function enterprisePropertyChanges (lines) {
  * function defined elsewhere (sasl_mechanisms reads
  * enterprise_sasl_mechanisms) changes where that is defined, and is not
  * seen here.
- * @param {string[]} lines - hunk lines of configuration.cc
+ * @param {string[]} lines - hunk lines of the cluster config sources
  * @param {Set<string>} enterpriseNames
  * @returns {string[]}
  */
@@ -308,17 +314,17 @@ function restrictedValueChanges (lines, enterpriseNames) {
     const sign = line[0]
     if (sign !== ' ' && sign !== '+' && sign !== '-') continue
     const body = line.slice(1)
-    const opens = /^\s*,\s*([a-z][a-z0-9_]*)\s*\(/.exec(body)
+    const opens = /^\s*[,:]\s*([a-z][a-z0-9_]*)\s*\(/.exec(body)
     if (opens) { init = opens[1]; changed = false; continue }
     // `*this, <value>, "name",` on one line carries the whole restricted
     // argument list.
-    const oneLine = /^\s*\*this\s*,.*"([a-z][a-z0-9_]*)"\s*,/.exec(body)
+    const oneLine = /^\s*(?:\*this|store)\s*,.*"([a-z][a-z0-9_]*)"\s*,/.exec(body)
     if (oneLine && enterpriseNames.has(oneLine[1])) {
       if (sign !== ' ') found.add(oneLine[1])
       changed = false
       continue
     }
-    if (/^\s*\*this\s*,/.test(body)) { changed = sign !== ' '; continue }
+    if (/^\s*(?:\*this|store)\s*,/.test(body)) { changed = sign !== ' '; continue }
     // The name literal closes the restricted arguments. A string literal
     // that is neither this initializer's name nor an enterprise property
     // (http_authentication's restricted "OIDC") is a value, not the name.
@@ -332,7 +338,28 @@ function restrictedValueChanges (lines, enterpriseNames) {
     // the name literal its context carries.
     if (sign !== ' ') changed = true
   }
-  return [...found].sort()
+  // An initializer that only moved has the same restricted value on both sides.
+  const before = restrictedArguments(lines, '-', enterpriseNames)
+  const after = restrictedArguments(lines, '+', enterpriseNames)
+  return [...found].filter((n) => !before.has(n) || before.get(n) !== after.get(n)).sort()
+}
+
+/**
+ * The restricted arguments of each initializer that one side of the diff
+ * shows whole.
+ * @returns {Map<string, string>} property name to argument text
+ */
+function restrictedArguments (lines, side, enterpriseNames) {
+  const out = new Map()
+  const text = lines
+    .filter((l) => l.startsWith('@@') || l[0] === ' ' || l[0] === side)
+    .map((l) => l.startsWith('@@') ? '\0' : l.slice(1))
+    .join('\n')
+  for (const name of enterpriseNames) {
+    const m = new RegExp(`^\\s*[,:]\\s*${name}\\s*\\(\\s*(?:\\*this|store)\\s*,([^\\0]*?)"${name}"\\s*,`, 'm').exec(text)
+    if (m) out.set(name, m[1].replace(/\s+/g, ''))
+  }
+  return out
 }
 
 // A call to one of the functions every inline license check goes through.
@@ -384,15 +411,20 @@ function inlineLicenseCheckChange (lines) {
  * @param {object} [options]
  * @param {string[]} [options.enterpriseNames] - properties wrapped in
  *   enterprise<> at HEAD (see enterprisePropertyNames). Without it, a
- *   configuration.cc change cannot be tied to an enterprise property and is
+ *   config source change cannot be tied to an enterprise property and is
  *   not reported.
  * @returns {Array<{surface: string, name: string, change_kind: string, affected_pages: string[], summary: string}>}
  */
 function detectGatingChanges (diffText, { enterpriseNames = [] } = {}) {
   const findings = []
   const files = splitFiles(diffText)
-  const header = files.find((f) => f.path === CONFIG_HEADER)
-  const headerChanged = new Set(header ? Object.values(enterprisePropertyChanges(header.lines)).flat() : [])
+  // Read together, so that a property that moves between files is not reported.
+  const headers = files.filter((f) => CONFIG_HEADERS.test(f.path))
+  const sources = files.filter((f) => CONFIG_SOURCES.test(f.path))
+  const changedIn = (group, sign, name) => {
+    const word = new RegExp(`\\b${name}\\b`)
+    return (group.find((f) => f.lines.some((l) => l[0] === sign && word.test(l))) || group[0]).path
+  }
   for (const file of files) {
     if (file.path === ENUM_HEADER) {
       const { added, removed } = enumChanges(file.lines)
@@ -429,49 +461,48 @@ function detectGatingChanges (diffText, { enterpriseNames = [] } = {}) {
           summary: `The Community Edition core limit, \`community_core_limit\` in \`${ENUM_HEADER}\`, ${what}. It is the number of cores (Redpanda shards, summed over every broker) a cluster may run without an enterprise license before \`cluster_cores_over_limit\` is reported. The enterprise features registry entry for \`cluster_cores_over_limit\` (${REGISTRY_URL}) states the limit in its name, description and expiration text, and any page that states the Community Edition core limit needs the new number.${limit.after === null ? ' If the limit moved rather than went away, find where it is defined now.' : ''}`
         })
       }
-    } else if (file.path === CONFIG_HEADER) {
-      const { added, removed, deleted } = enterprisePropertyChanges(file.lines)
-      for (const name of added) {
-        findings.push({
-          surface: 'enterprise-property',
-          name,
-          change_kind: 'enterprise-gate-added',
-          affected_pages: [LICENSING_OVERVIEW],
-          summary: `\`${name}\` is now wrapped in \`config::enterprise<>\` in \`${CONFIG_HEADER}\`, so a restricted value needs a license from the first release that contains this change. The enterprise features registry (${REGISTRY_URL}) needs an entry that names this property as its source or gating property, and ${DISABLE_PAGE} needs a row for the unrestricted value.`
-        })
-      }
-      for (const name of removed) {
-        findings.push({
-          surface: 'enterprise-property',
-          name,
-          change_kind: 'enterprise-gate-removed',
-          affected_pages: [LICENSING_OVERVIEW],
-          summary: `\`${name}\` is no longer wrapped in \`config::enterprise<>\` in \`${CONFIG_HEADER}\`, so it no longer needs a license. The registry entry that names it (${REGISTRY_URL}) and its row on ${DISABLE_PAGE} need to change.`
-        })
-      }
-      for (const name of deleted) {
-        findings.push({
-          surface: 'enterprise-property',
-          name,
-          change_kind: 'enterprise-property-removed',
-          affected_pages: [LICENSING_OVERVIEW],
-          summary: `\`${name}\`, a \`config::enterprise<>\` property, was removed from \`${CONFIG_HEADER}\`. From the first release that contains this change the property no longer exists, so its row on ${DISABLE_PAGE} goes and the registry entry that names it (${REGISTRY_URL}) needs a new source pointer or a note, never deletion: a published external name stays in the registry.`
-        })
-      }
-    } else if (file.path === CONFIG_SOURCE) {
-      // A property whose wrapper changed in the header is already reported
-      // above; its initializer changes with it.
-      for (const name of restrictedValueChanges(file.lines, new Set(enterpriseNames))) {
-        if (headerChanged.has(name)) continue
-        findings.push({
-          surface: 'enterprise-property',
-          name,
-          change_kind: 'enterprise-restricted-value-changed',
-          affected_pages: [LICENSING_OVERVIEW],
-          summary: `The restricted value of \`${name}\`, a \`config::enterprise<>\` property, changed in \`${CONFIG_SOURCE}\`, so which values need a license changes from the first release that contains this change. The enterprise features registry entry that names it (${REGISTRY_URL}) and its row on ${DISABLE_PAGE} need the new restricted and unrestricted values.`
-        })
-      }
     }
+  }
+  const { added, removed, deleted } = enterprisePropertyChanges(headers.flatMap((f) => f.lines))
+  for (const name of added) {
+    findings.push({
+      surface: 'enterprise-property',
+      name,
+      change_kind: 'enterprise-gate-added',
+      affected_pages: [LICENSING_OVERVIEW],
+      summary: `\`${name}\` is now wrapped in \`config::enterprise<>\` in \`${changedIn(headers, '+', name)}\`, so a restricted value needs a license from the first release that contains this change. The enterprise features registry (${REGISTRY_URL}) needs an entry that names this property as its source or gating property, and ${DISABLE_PAGE} needs a row for the unrestricted value.`
+    })
+  }
+  for (const name of removed) {
+    findings.push({
+      surface: 'enterprise-property',
+      name,
+      change_kind: 'enterprise-gate-removed',
+      affected_pages: [LICENSING_OVERVIEW],
+      summary: `\`${name}\` is no longer wrapped in \`config::enterprise<>\` in \`${changedIn(headers, '-', name)}\`, so it no longer needs a license. The registry entry that names it (${REGISTRY_URL}) and its row on ${DISABLE_PAGE} need to change.`
+    })
+  }
+  for (const name of deleted) {
+    findings.push({
+      surface: 'enterprise-property',
+      name,
+      change_kind: 'enterprise-property-removed',
+      affected_pages: [LICENSING_OVERVIEW],
+      summary: `\`${name}\`, a \`config::enterprise<>\` property, was removed from \`${changedIn(headers, '-', name)}\`. From the first release that contains this change the property no longer exists, so its row on ${DISABLE_PAGE} goes and the registry entry that names it (${REGISTRY_URL}) needs a new source pointer or a note, never deletion: a published external name stays in the registry.`
+    })
+  }
+  const headerChanged = new Set([...added, ...removed, ...deleted])
+  // A property whose wrapper changed in the header is already reported
+  // above; its initializer changes with it.
+  for (const name of restrictedValueChanges(sources.flatMap((f) => f.lines), new Set(enterpriseNames))) {
+    if (headerChanged.has(name)) continue
+    findings.push({
+      surface: 'enterprise-property',
+      name,
+      change_kind: 'enterprise-restricted-value-changed',
+      affected_pages: [LICENSING_OVERVIEW],
+      summary: `The restricted value of \`${name}\`, a \`config::enterprise<>\` property, changed in \`${changedIn(sources, '+', name)}\`, so which values need a license changes from the first release that contains this change. The enterprise features registry entry that names it (${REGISTRY_URL}) and its row on ${DISABLE_PAGE} need the new restricted and unrestricted values.`
+    })
   }
   for (const file of files) {
     if (!isLicenseCheckSource(file.path)) continue
@@ -546,8 +577,9 @@ function buildDocImpact (findings) {
 
 module.exports = {
   ENUM_HEADER,
-  CONFIG_HEADER,
-  CONFIG_SOURCE,
+  CONFIG_DIR,
+  CONFIG_HEADERS,
+  CONFIG_SOURCES,
   SOURCE_ROOT,
   detectGatingChanges,
   buildDocImpact,
