@@ -1,9 +1,8 @@
 {
   "$schema": "./rpk-overrides.schema.json",
   "_notes": {
-    "excluded_commands": "Commands with exclude: true are not included in generated docs. Currently excludes rpk oxla and the rpk ai connection subtree (rpk ai connection, rpk ai connection list, rpk ai connection revoke).",
-    "rpk_ai_commands": "The remaining rpk ai commands are generated as partials only (asPartial: true on rpk ai), not as published pages, so they stay out of the nav and site until deliberately wired up.",
-    "rpk_oxla_command": "rpk oxla is a coming-soon placeholder in rpk (it only prints an early-access registration link), so it is excluded until the feature ships."
+    "excluded_commands": "Commands with exclude: true are not included in generated docs. Excludes the rpk ai connection subtree (rpk ai connection, rpk ai connection list, rpk ai connection revoke).",
+    "rpk_ai_commands": "The remaining rpk ai commands are generated as partials only (asPartial: true on rpk ai), not as published pages, so they stay out of the nav and site until deliberately wired up."
   },
   "textTransformations": {
     "replacements": [
@@ -81,7 +80,7 @@
       },
       {
         "description": "Convert single-quoted rpk commands to backticks",
-        "pattern": "'((?:rpk|rpai)\\s+[^']+)'",
+        "pattern": "'(rpk\\s+[^']+)'",
         "replacement": "`$1`",
         "flags": "g"
       },
@@ -135,7 +134,7 @@
       },
       {
         "description": "Convert /proc and system paths to backticks",
-        "pattern": "(?<![`\"'\\w])(\\/(?:proc|metrics|public_metrics))\\b",
+        "pattern": "(?<![`\"'\\w])(\\/(?:proc|metrics|public_metrics|ping|stats))\\b",
         "replacement": "`$1`",
         "flags": "g"
       },
@@ -147,7 +146,7 @@
       },
       {
         "description": "Convert single-quoted commands/tools to backticks",
-        "pattern": "(?<!\\w)'([a-z][a-z0-9_ -]*)'(?!\\w)",
+        "pattern": "'([a-z][a-z0-9_ -]*)'",
         "replacement": "`$1`",
         "flags": "g"
       },
@@ -165,7 +164,7 @@
       },
       {
         "description": "Convert standalone file extensions to backticks",
-        "pattern": "(?<![`\"'\\w>])(\\.(?:yaml|yml|wasm|json|toml))(?![`\\w])",
+        "pattern": "(?<![`\"'\\w])(\\.(?:yaml|yml|wasm|json|toml))(?![`\\w])",
         "replacement": "`$1`",
         "flags": "gi"
       },
@@ -183,7 +182,7 @@
       },
       {
         "description": "Convert double-quoted subcommand names to backticks (1-3 word commands only)",
-        "pattern": "(?<![\\w=:])\"([a-z][-a-z0-9]+(?: [a-z][-a-z0-9]+){0,2})\"",
+        "pattern": "\"([a-z][-a-z0-9]+(?: [a-z][-a-z0-9]+){0,2})\"",
         "replacement": "`$1`",
         "flags": "g"
       },
@@ -201,7 +200,7 @@
       },
       {
         "description": "Wrap middle options in comma-separated list with backticks",
-        "pattern": "(?<=\\([^()\\s]*,)([a-z][a-z0-9_-]*)(?=,[^()\\s]*\\))",
+        "pattern": "(?<=,)([a-z][a-z0-9_-]*)(?=,)",
         "replacement": "`$1`",
         "flags": "g"
       },
@@ -243,13 +242,13 @@
       },
       {
         "description": "Wrap .rpk-<name> plugin names in backticks",
-        "pattern": "(?<!`)(\\.rpk-[a-z<>][a-z0-9-<>]*)",
+        "pattern": "(?<!`)(.rpk-[a-z<>][a-z0-9-<>]*)",
         "replacement": "`$1`",
         "flags": "g"
       },
       {
         "description": "Wrap standalone .rpk- prefix in backticks",
-        "pattern": "(?<!`)(\\.rpk-)(?=[^a-z0-9.]|$)",
+        "pattern": "(?<!`)(.rpk-)(?=[^a-z0-9.]|$)",
         "replacement": "`$1`",
         "flags": "g"
       },
@@ -320,8 +319,8 @@
         "flags": "g"
       },
       {
-        "description": "Replace rpai shorthand with rpk ai in examples (rpai is the plugin binary name)",
-        "pattern": "\\brpai\\b",
+        "description": "Replace the rpai plugin binary name with rpk ai, in prose and code. Skips paths and names such as ~/.rpai, .rpai-skill-* and --rpai-verbose.",
+        "pattern": "(?<![\\w.~/-])rpai(?![\\w-])",
         "replacement": "rpk ai",
         "flags": "g",
         "applyToCode": true
@@ -352,7 +351,7 @@
       },
       {
         "description": "Wrap bare json/yaml format value words that appear as standalone tokens (not in lists or already backtick-wrapped spans)",
-        "pattern": "(?<![`\\w/,.=|-])(json|yaml)(?![`\\w/,:|-])",
+        "pattern": "(?<![`\\w/,.=-])(json|yaml)(?![`\\w/,:-])",
         "replacement": "`$1`",
         "flags": "g"
       },
@@ -360,6 +359,12 @@
         "description": "Normalize the user-dependent os.UserConfigDir() path in the --config flag help (rpk embeds the home dir of whichever user ran it, e.g. /root in CI) to the portable ~/.config form",
         "pattern": "(?:/root|/home/[A-Za-z0-9._-]+|/Users/[A-Za-z0-9._-]+)/\\.config/rpk/rpk\\.yaml",
         "replacement": "~/.config/rpk/rpk.yaml",
+        "flags": "g"
+      },
+      {
+        "description": "Spell out the ADP abbreviation in rpk ai help text (e.g. ADP API key -> Agentic Data Plane API key). Docs do not use ADP. Case-sensitive, so dataplane_adp_* permission names are untouched",
+        "pattern": "\\bADP\\b",
+        "replacement": "Agentic Data Plane",
         "flags": "g"
       }
     ],
@@ -371,20 +376,6 @@
       }
     ]
   },
-  "outputCheckExceptions": [
-    {
-      "command": "rpk redpanda tune",
-      "flag": "--dirs",
-      "invariant": "text-preserved",
-      "reason": "The help text marks *data* for emphasis, and rendering it in bold keeps that emphasis. The asterisks are markup, not words."
-    },
-    {
-      "command": "rpk redpanda tune list",
-      "flag": "--dirs",
-      "invariant": "text-preserved",
-      "reason": "The help text marks *data* for emphasis, and rendering it in bold keeps that emphasis. The asterisks are markup, not words."
-    }
-  ],
   "definitions": {
     "common-tls-flags": {
       "tls-cert": {
@@ -473,7 +464,7 @@
           "selfHostedOnly": true
         },
         {
-          "content": "xref:reference:rpk/rpk-topic/rpk-topic-describe-storage.adoc[Describe the storage status of a topic]",
+          "content": "xref:reference:rpk/rpk-topic/rpk-topic-storage-describe.adoc[Describe the storage status of a topic]",
           "selfHostedOnly": true
         },
         {
@@ -602,7 +593,7 @@
     "rpk topic delete": {
       "flags": {
         "regex": {
-          "description": "Treat topic names as regular expressions and delete all matching topics. Use with caution."
+          "description": "Treat topic names as regular expressions and delete every matching topic except internal topics. Use with caution."
         },
         "format": {
           "introducedInVersion": "v26.2.1"
@@ -642,7 +633,7 @@
                   "code": "rpk topic delete -r '^f.*' '.*r$'"
                 },
                 {
-                  "description": "Delete all topics (use with caution)",
+                  "description": "Delete all non-internal topics (use with caution)",
                   "code": "rpk topic delete -r '.*'"
                 }
               ]
@@ -650,7 +641,7 @@
           ]
         }
       ],
-      "description": "Delete one or more Kafka topics.\n\nThis command deletes all requested topics, printing the success or fail status per topic.\n\nThe `--regex` flag (`-r`) opts into parsing the input topics as regular expressions and deleting any non-internal topic that matches any of the expressions. Each expression is wrapped with `^` and `$`, so it must match a whole topic name rather than part of one. Anchoring does not make broad expressions safe: `.*` still matches, and deletes, every non-internal topic.\n\nThe topic list command accepts the same input regex format as this delete command. To check what your regular expressions will delete before actually deleting them, check the output of `rpk topic list -r`.",
+      "description": "Delete one or more Kafka topics.\n\nThis command deletes all requested topics, printing the success or fail status per topic.\n\nThe `--regex` flag (`-r`) opts into parsing the input topics as regular expressions and deleting any non-internal topic that matches any of the expressions. Each expression is wrapped with `^` and `$`, so it must match a whole topic name rather than part of one. Anchoring does not make broad expressions safe: `.*` still matches, and deletes, every non-internal topic.\n\nRegex mode never deletes internal topics, which are the topics that `rpk topic list` shows only with `-i`. To delete an internal topic, name it exactly, without `-r`.\n\nThe topic list command accepts the same input regex format as this delete command. To check what your regular expressions will delete before actually deleting them, check the output of `rpk topic list -r`.",
       "_note": "Curation-wins: source help claims ^/$ anchoring 'prevents accidental delete-everything mistakes', which its own '.*' example disproves, and its example table duplicates the curated Examples section. Remove when upstream help is corrected."
     },
     "rpk topic produce": {
@@ -671,6 +662,15 @@
           "parent": "usage",
           "headingLevel": 3,
           "content": "Records can be encoded using a specified schema from your schema registry. Use the `--schema-id` or `--schema-key-id` flags to define the schema ID, and `rpk` will retrieve the schemas and encode the record accordingly.\n\nAdditionally, using `topic` in these flags allows for the use of the Topic Name Strategy. This strategy identifies a schema subject name based on the topic itself. For example:\n\nProduce to `foo`, encode using the latest schema in the subject `foo-value`:\n\n[,bash]\n----\nrpk topic produce foo --schema-id=topic\n----\n\nFor protobuf schemas, you can specify the fully qualified name of the message you want the record to be encoded with. Use the `--schema-type` flag or `--schema-key-type`. If the schema contains only one message, specifying the message name is unnecessary. For example:\n\nProduce to `foo`, using schema ID 1, message FQN `Person.Name`:\n\n[,bash]\n----\nrpk topic produce foo --schema-id 1 --schema-type Person.Name\n----"
+        },
+        {
+          "type": "section",
+          "id": "schema-contexts",
+          "title": "Schema contexts",
+          "position": "after_usage",
+          "parent": "usage",
+          "headingLevel": 3,
+          "content": "Schemas can live in a non-default Schema Registry context (namespace). By default, `rpk` resolves the schema in the context set by the topic's `redpanda.schema.registry.context` property, or in the default context if the topic has none. This matches how the broker resolves schemas for the topic (for example, when it writes Iceberg tables), so schema IDs are looked up in the same namespace.\n\nIf the topic does not exist yet (for example, it is about to be auto-created), `rpk` uses the default context. Any other error while reading the topic's configuration stops the command.\n\nUse the `--schema-context` flag to resolve schemas in a specific context. Pass an empty value or a lone dot (`.`) to force the default context, regardless of the topic's configuration:\n\n[,bash]\n----\nrpk topic produce foo --schema-id 1 --schema-context .staging\nrpk topic produce foo --schema-id=topic --schema-context=\nrpk topic produce foo --schema-id=topic --schema-context=.\n----"
         },
         {
           "type": "section",
@@ -742,6 +742,9 @@
         },
         "schema-context": {
           "introducedInVersion": "v26.2.2"
+        },
+        "schema-id-location": {
+          "introducedInVersion": "v26.3.1"
         }
       }
     },
@@ -798,7 +801,7 @@
           "position": "after_usage",
           "parent": "usage",
           "headingLevel": 3,
-          "content": "The `--offset` flag allows for specifying where to begin consuming, and optionally, where to stop consuming. The literal words `start` and `end` specify consuming from the start and the end.\n\n[cols=\"1m,2a\"]\n|===\n|Offset |Description\n\n|start |Consume from the beginning\n|end |Consume from the end\n|:end |Consume until the current end\n|+oo |Consume oo after the current start offset\n|-oo |Consume oo before the current end offset\n|oo |Consume after an exact offset\n|oo: |Alias for oo\n|:oo |Consume until an exact offset\n|o1:o2 |Consume from exact offset o1 until exact offset o2\n|@t |Consume starting from a given timestamp\n|@t: |Alias for @t\n|@:t |Consume until a given timestamp\n|@t1:t2 |Consume from timestamp t1 until timestamp t2\n|===\n\nEach timestamp option is evaluated until one succeeds.\n\n[cols=\"1m,2a\"]\n|===\n|Timestamp |Description\n\n|13 digits |Parsed as a unix millisecond\n|9 digits |Parsed as a unix second\n|YYYY-MM-DD |Parsed as a day, UTC\n|YYYY-MM-DDTHH:MM:SSZ |Parsed as RFC3339, UTC; fractional seconds optional (.MMM)\n|-dur |Duration; from now (as t1) or from t1 (as t2)\n|dur |For t2 in @t1:t2, relative duration from t1\n|end |For t2 in @t1:t2, the current end of the partition\n|===\n\nDurations are parsed simply:\n\n[,bash]\n----\n3ms    three milliseconds\n10s    ten seconds\n9m     nine minutes\n1h     one hour\n1m3ms  one minute and three milliseconds\n----"
+          "content": "The `--offset` flag allows for specifying where to begin consuming, and optionally, where to stop consuming. The literal words `start` and `end` specify consuming from the start and the end.\n\n[cols=\"1m,2a\"]\n|===\n|Offset |Description\n\n|start |Consume from the beginning\n|end |Consume from the end\n|:end |Consume until the current end\n|+oo |Consume oo after the current start offset\n|-oo |Consume oo before the current end offset\n|oo |Consume after an exact offset\n|oo: |Alias for oo\n|:oo |Consume until an exact offset\n|o1:o2 |Consume from exact offset o1 until exact offset o2\n|@t |Consume starting from a given timestamp\n|@t: |Alias for @t\n|@:t |Consume until a given timestamp\n|@t1:t2 |Consume from timestamp t1 until timestamp t2\n|===\n\nEach timestamp option is evaluated until one succeeds.\n\n[cols=\"1m,2a\"]\n|===\n|Timestamp |Description\n\n|13 digits |Parsed as a unix millisecond\n|10 digits |Parsed as a unix second\n|YYYY-MM-DD |Parsed as a day, UTC\n|YYYY-MM-DDTHH:MM:SSZ |Parsed as RFC3339, UTC; fractional seconds optional (.MMM)\n|-dur |Duration; from now (as t1) or from t1 (as t2)\n|dur |For t2 in @t1:t2, relative duration from t1\n|end |For t2 in @t1:t2, the current end of the partition\n|===\n\nDurations are parsed simply:\n\n[,bash]\n----\n3ms    three milliseconds\n10s    ten seconds\n9m     nine minutes\n1h     one hour\n1m3ms  one minute and three milliseconds\n----"
         },
         {
           "type": "section",
@@ -869,6 +872,9 @@
         },
         "schema-context": {
           "introducedInVersion": "v26.2.2"
+        },
+        "group-protocol": {
+          "introducedInVersion": "v26.3.1"
         }
       }
     },
@@ -1062,6 +1068,9 @@
       "flags": {
         "lag": {
           "description": "Show consumer lag information: current offset, log end offset, and lag per partition."
+        },
+        "print-members": {
+          "introducedInVersion": "v26.3.1"
         }
       },
       "$refs": [
@@ -1330,11 +1339,11 @@
               "items": [
                 {
                   "description": "Source cluster (read-only) for schema migration",
-                  "code": "rpk security acl create --allow-principal User:migrator-user --operation read,describe --registry-global --brokers <source-brokers>"
+                  "code": "rpk security acl create --allow-principal User:migrator-user --operation read,describe --registry-global -X brokers=<source-brokers>"
                 },
                 {
                   "description": "Target cluster (read-write) for schema migration",
-                  "code": "rpk security acl create --allow-principal User:migrator-user --operation write,describe,alter_configs,describe_configs --registry-global --brokers <target-brokers>"
+                  "code": "rpk security acl create --allow-principal User:migrator-user --operation write,describe,alter_configs,describe_configs --registry-global -X brokers=<target-brokers>"
                 }
               ]
             }
@@ -1513,14 +1522,6 @@
       ]
     },
     "rpk cluster health": {
-      "flags": {
-        "watch": {
-          "description": "Continuously monitor health status, refreshing periodically."
-        },
-        "exit-when-healthy": {
-          "description": "Exit with status 0 when the cluster becomes healthy. Useful for scripts waiting for cluster readiness."
-        }
-      },
       "$refs": [
         "#/definitions/common-admin-flags"
       ],
@@ -1604,6 +1605,12 @@
       "flags": {
         "kafka-connections-limit": {
           "description": "The maximum number of Kafka connections to store in the bundle."
+        },
+        "dry-run": {
+          "introducedInVersion": "v26.3.1"
+        },
+        "format": {
+          "introducedInVersion": "v26.3.1"
         }
       }
     },
@@ -2083,7 +2090,15 @@
       "selfHostedOnly": true
     },
     "rpk connect dry-run": {
-      "description": "Test pipeline configurations by performing a dry run. Exits with a status code 1 if any connection errors are detected in a directory.",
+      "description": "Test pipeline configurations by performing a dry run. A dry run parses each config and tests the connections of its components.\n\nFor a config file or a glob, this command does not lint, so a misspelled field passes. To check fields, use xref:reference:rpk/rpk-connect/rpk-connect-lint.adoc[`rpk connect lint`].\n\nA directory argument is read as a resource repository. Templates in `templates/` are registered. Resources in `resources/inputs`, `resources/caches`, `resources/processors`, and `resources/outputs` are linted as they load and then tested, so a misspelled field in a resource file fails the command. Pipeline config files in the directory are not tested. To test pipeline configs, pass the files or a glob.\n\nThe command exits with status code 1 if any connection test fails.",
+      "upstream_ref": "redpanda-data/connect#5194",
+      "_note": "Patches the dry-run help until redpanda-data/connect#5194 merges. Remove this description and the verbose flag description once that fix ships in a Connect release and a newer rpk snapshot in docs-data/ carries it.",
+      "flags": {
+        "verbose": {
+          "description": "Print a pass or fail result for each target and list components that do not support connection tests.",
+          "upstream_ref": "redpanda-data/connect#5194"
+        }
+      },
       "pageAttributes": {
         "page-topic-type": "reference"
       },
@@ -2100,6 +2115,10 @@
             {
               "description": "To disable all secret lookups",
               "code": "rpk connect dry-run --secrets none: ./pipeline.yaml"
+            },
+            {
+              "description": "To test every pipeline config in a directory, pass a glob",
+              "code": "rpk connect dry-run './pipelines/*.yaml'"
             }
           ]
         }
@@ -2137,7 +2156,7 @@
       ]
     },
     "rpk connect streams": {
-      "description": "Run Redpanda Connect in streams mode, where multiple pipelines can be executed in a single process and can be created, updated, and removed via REST HTTP endpoints. The config field specified with the `--observability`/`-o` flag is known as the root config and should only contain observability and service-wide config fields such as http, metrics, logger, resources, and so on.",
+      "description": "Run Redpanda Connect in streams mode, where multiple pipelines can be executed in a single process. When you enable the HTTP API with `--bind-http`, you can also create, update, and remove pipelines through REST HTTP endpoints. The config field specified with the `--observability`/`-o` flag is known as the root config and should only contain observability and service-wide config fields such as http, metrics, logger, resources, and so on.",
       "seeAlso": [
         "xref:connect:guides:streams_mode/about.adoc[Streams Mode]"
       ],
@@ -2370,15 +2389,13 @@
               "code": "rpk shadow create -c shadow-link.yaml --no-confirm"
             }
           ]
-        },
-        {
-          "type": "section",
-          "id": "shadow-create-workflow",
-          "title": null,
-          "position": "after_description",
-          "content": "Before you create a shadow link, generate a configuration file with xref:reference:rpk/rpk-shadow/rpk-shadow-config-generate.adoc[`rpk shadow config generate`] and update it with your source cluster details.\n\nAfter you create the shadow link, use xref:reference:rpk/rpk-shadow/rpk-shadow-status.adoc[`rpk shadow status`] to monitor the replication progress."
         }
-      ]
+      ],
+      "flags": {
+        "dry": {
+          "introducedInVersion": "v26.3.1"
+        }
+      }
     },
     "rpk shadow delete": {
       "description": "Delete a Redpanda Shadow Link.\n\nThis command deletes a Shadow Link by name. By default, you cannot delete a\nShadow Link that has active or paused shadow topics. Run rpk shadow failover\nfirst to fail over the shadow topics, or use the --force flag to delete the\nShadow Link while its shadow topics are still active or paused.\n\nThe --force flag removes the Shadow Link and stops replication immediately,\nwithout waiting for in-flight data to replicate. Redpanda does not delete the\nshadow topics. They become regular, writable topics that keep their data and\nconsumer group offsets, and no further data is replicated to them from the\nsource cluster. You cannot undo this operation.\n\nThe command prompts you to confirm the deletion. Use the --no-confirm flag to\nskip the confirmation prompt. The --force flag also skips the confirmation\nprompt.",
@@ -2474,15 +2491,6 @@
           "introducedInVersion": "v26.2.1"
         }
       }
-    },
-    "rpk topic describe-storage": {
-      "description": "Describe the topic storage status.\n\nThis commands prints detailed information about the cloud storage status of a\ngiven topic, the information is divided in 4 sections:\n\nSUMMARY\n\nThe summary section contains general information about the topic, the cloud\nstorage mode (one of disabled, write_only, read_only, full, read_replica,\ncloud_topic, cloud_topic_read_replica, and tiered_cloud_topic),\nand the delta in milliseconds since the last upload of either the partition\nmanifest or a segment.\n\nOFFSET\n\nThe offset section contains the start and last offsets (inclusive) per\npartition of data available in both the cloud and on local disk.\n\nSIZE\n\nFor tiered storage topics, the size section contains the total bytes per\npartition in the cloud and on local disk, the total size of the log of each\npartition (excluding cloud and local overlap), and the number of segments in\nthe cloud and on local disk. The cloud segment count does not include segments\nqueued for deletion.\n\nFor cloud topics, the size section shows the local log size, the L0 (level\nzero) and L1 (level one) byte breakdown, the total bytes, and the number of L1\nextents. For `tiered_cloud_topic`, the local segment count is also shown.\n\nSYNC\n\nThe sync section contains the state of cloud synchronization: milliseconds\nsince the last upload of the partition manifest, milliseconds since the last\nsegment upload, milliseconds since the last manifest sync (for read replicas),\nand whether the remote metadata has a pending update to include all uploaded\nsegments.\n",
-      "flags": {
-        "human-readable": {
-          "description": "Print times (in milliseconds) and byte values in human-readable units (for example, 1.2 GiB, 3m 20s)."
-        }
-      },
-      "selfHostedOnly": true
     },
     "rpk transform deploy": {
       "content": [
@@ -2934,20 +2942,37 @@
           "position": "after_aliases",
           "items": [
             {
-              "description": "Failover all topics for a shadow link",
+              "description": "Fail over the whole shadow link. Requires Redpanda 26.3 or later on every broker. Not supported in Redpanda Cloud",
+              "code": "rpk shadow failover my-shadow-link"
+            },
+            {
+              "description": "Fail over the whole shadow link and wait until it reaches `FAILED_OVER`. Not supported in Redpanda Cloud",
+              "code": "rpk shadow failover my-shadow-link --wait"
+            },
+            {
+              "description": "Fail over the whole shadow link from a script, without a confirmation prompt. Not supported in Redpanda Cloud",
+              "code": "rpk shadow failover my-shadow-link --wait --no-confirm"
+            },
+            {
+              "description": "Fail over every active topic one by one, leaving the shadow link and its sync tasks running",
               "code": "rpk shadow failover my-shadow-link --all"
             },
             {
-              "description": "Failover a specific topic",
+              "description": "Fail over a specific topic",
               "code": "rpk shadow failover my-shadow-link --topic my-topic"
             },
             {
-              "description": "Failover without confirmation",
+              "description": "Fail over every active topic without confirmation",
               "code": "rpk shadow failover my-shadow-link --all --no-confirm"
             }
           ]
         }
-      ]
+      ],
+      "flags": {
+        "wait": {
+          "introducedInVersion": "v26.3.1"
+        }
+      }
     },
     "rpk shadow status": {
       "content": [
@@ -2963,8 +2988,17 @@
             {
               "description": "Display specific sections",
               "code": "rpk shadow status my-shadow-link --print-overview --print-topic"
+            },
+            {
+              "description": "Display the status as JSON, for example to keep a record for a post-mortem",
+              "code": "rpk shadow status my-shadow-link --format json"
             }
           ]
+        },
+        {
+          "type": "self-hosted",
+          "position": "after_description",
+          "content": "== Whole-link failover status\n\nDuring a whole-link failover, the overview section includes these rows:\n\n[cols=\"1m,3a\"]\n|===\n|Row |Shows\n\n|STATE\n|The shadow link state: `FAILING_OVER`, `FAILOVER_FAULTED`, or `FAILED_OVER`.\n\n|FAILOVER PHASE\n|The phase the failover is working through, or stopped in: `FINISH_TASKS (1/2)` or `FAIL_OVER_TOPICS (2/2)`. Not shown after the link reaches `FAILED_OVER`.\n\n|PHASE STARTED\n|When the current phase started, in RFC 3339 format.\n\n|FAULT REASON\n|What blocked the phase. Shown only in the `FAILOVER_FAULTED` state.\n\n|TOPICS\n|A summary of shadow topic states, for example `4 total, 2 ACTIVE, 2 FAILED_OVER`.\n|===\n\nWith `--format json`, the same information is in `overview.cutover.phase`, `overview.cutover.phase_started_at`, and `overview.status_reason`. The `cutover` field is not present after the link reaches `FAILED_OVER`.\n\nExample overview while a whole-link failover is in the `FINISH_TASKS` phase:\n\n[,bash,role=no-copy]\n----\nOVERVIEW\n========\nNAME            my-shadow-link\nUID             <uid>\nSTATE           FAILING_OVER\nFAILOVER PHASE  FINISH_TASKS (1/2)\nPHASE STARTED   2026-11-10T08:14:04Z\nTOPICS          4 total, 4 ACTIVE\n----\n\nFor the states and phases, see xref:manage:disaster-recovery/shadowing/failover.adoc#failover-states[Failover states]."
         }
       ],
       "flags": {
@@ -3123,10 +3157,6 @@
     "rpk transform list": {
       "pageAliases": "labs:data-transform/rpk-transform-list.adoc"
     },
-    "rpk oxla": {
-      "exclude": true,
-      "_note": "Command mentions \"coming soon\" and needs proper review before inclusion in docs"
-    },
     "rpk ai model": {
       "appendToDescription": "\n\nThe catalog is read-only. The catalog is populated from each LLM provider's metadata plus any extras the operator has pinned to a tenant."
     },
@@ -3179,6 +3209,9 @@
       "flags": {
         "schema": {
           "description": "Schema file to check existence of. Must be `.avro`, `.json`, or `.proto`. Subject is required."
+        },
+        "guid": {
+          "introducedInVersion": "v26.3.1"
         }
       }
     },
@@ -3226,7 +3259,7 @@
       "description": "Install Redpanda Connect. This command installs the latest version by default. Use the `--connect-version` flag to specify a version.\n\nYou may force the installation using the `--force` flag."
     },
     "rpk ai auth login": {
-      "description": "Run the OAuth 2.0 device authorization grant against Redpanda Cloud, persist the resulting credentials, and prompt to select an environment whose AI Gateway URL becomes the active profile's dataplane URL.\n\nCredentials are stored in the `rpk ai` credentials file with `0600` permissions, keyed by organization.\n\nA successful login rewrites the config in the current schema, so running `rpk ai auth login` is also how you migrate a config left over from an older version of the plugin.\n\nIf the current environment's organization still holds valid credentials, login is a no-op and prints \"Already logged in\". Run `rpk ai auth logout` first to re-authenticate, or `rpk ai auth logout --all` for a full clean slate."
+      "description": "Run the OAuth 2.0 device authorization grant against Redpanda Cloud, persist the resulting credentials, and select an Agentic Data Plane environment in the organization. The selected environment becomes the current environment.\n\nCredentials are stored in the `rpk ai` credentials file with `0600` permissions, keyed by organization.\n\nBy default, login prompts you to choose an environment. To skip the prompt, pass `--env` with an environment name or ID. In scripts and coding agents, which can't respond to a prompt, `--env` is required if the organization has more than one Agentic Data Plane environment. `--env` also replaces the current environment, including a manual environment. If no environment matches, login fails after you sign in but keeps the new credentials, so you can run `rpk ai env use <name>` to finish selecting an environment.\n\nA successful login rewrites the config in the current schema, so running `rpk ai auth login` is also how you migrate a config left over from an older version of the plugin.\n\n`rpk ai auth login` always runs the device flow and replaces the stored credentials for the organization, even when the current token has not expired, because a token that looks valid locally may already be revoked. Without `--env`, re-authenticating keeps the current environment: if the organization is unchanged, the existing selection is confirmed without a prompt, and a manual environment is left unchanged.\n\nLogin replaces the local credential but does not revoke the previous token, which remains valid at the identity provider until it expires. To remove the local session, run `rpk ai auth logout`, or `rpk ai auth logout --all` to remove the sessions for every organization.\n\nIn a script, check whether you are already logged in before you call login:\n\n`rpk ai auth status -o json | jq -e .logged_in >/dev/null || rpk ai auth login --env <environment>`"
     },
     "rpk ai oauth-client": {
       "description": "Manage OAuth clients registered with the AI gateway's OAuth Authorization Server. An OAuth client is an external tool (such as Claude AI, ChatGPT, or Cursor) that requests access tokens for an MCP server."
@@ -3263,6 +3296,12 @@
         },
         "query": {
           "description": "case-insensitive substring match on the conversation title or conversation ID."
+        },
+        "page-size": {
+          "introducedInVersion": "0.2.122"
+        },
+        "page-token": {
+          "introducedInVersion": "0.2.122"
         }
       }
     },
@@ -3357,7 +3396,7 @@
           "title": "Set up a mode",
           "position": "after_description",
           "headingLevel": 2,
-          "content": "Redpanda supports a `dev-container` mode with preset configuration for development and test environments.\n\nRun the following command to start Redpanda in `dev-container` mode:\n\n[,bash]\n----\nrpk redpanda start --mode dev-container\n----\n\nThis mode bundles the following flags and cluster properties:\n\nBundled flags:\n\n* xref:reference:rpk/rpk-redpanda/rpk-redpanda-mode.adoc#development-mode[`--overprovisioned`] (disables thread affinity and other production guards; see xref:reference:rpk/rpk-redpanda/rpk-redpanda-mode.adoc#development-mode[`rpk redpanda mode`] for details)\n* `--reserve-memory 0M`\n* `--check=false`\n* `--unsafe-bypass-fsync`\n\nBundled cluster properties:\n\n* `write_caching_default: true`\n* `auto_create_topics_enabled: true`\n* `group_topic_partitions: 3`\n* `storage_min_free_bytes: 10485760 (10MiB)`\n* `topic_partitions_per_shard: 1000`\n* `fetch_reads_debounce_timeout: 10`\n\nAfter Redpanda starts, you can modify cluster properties by running:\n\n[,bash]\n----\nrpk config set <key> <value>\n----"
+          "content": "Redpanda supports a `dev-container` mode with preset configuration for development and test environments.\n\nRun the following command to start Redpanda in `dev-container` mode:\n\n[,bash]\n----\nrpk redpanda start --mode dev-container\n----\n\nThis mode bundles the following flags and cluster properties:\n\nBundled flags:\n\n* xref:reference:rpk/rpk-redpanda/rpk-redpanda-mode.adoc#development-mode[`--overprovisioned`] (disables thread affinity and other production guards; see xref:reference:rpk/rpk-redpanda/rpk-redpanda-mode.adoc#development-mode[`rpk redpanda mode`] for details)\n* `--reserve-memory 0M`\n* `--check=false`\n* `--unsafe-bypass-fsync`\n\nBundled cluster properties:\n\n* `write_caching_default: true`\n* `auto_create_topics_enabled: true`\n* `group_topic_partitions: 3`\n* `storage_min_free_bytes: 10485760 (10MiB)`\n* `topic_partitions_per_shard: 1000`\n* `fetch_reads_debounce_timeout: 10`\n\nBecause `dev-container` mode sets `developer_mode: true`, it also turns on xref:manage:security/protected-mode.adoc[protected mode] while the `protected_mode` cluster property is unset. The official Redpanda Docker image sets `REDPANDA_PROTECTED_MODE=false`, so containers started from it keep protected mode off.\n\nAfter Redpanda starts, you can modify cluster properties by running:\n\n[,bash]\n----\nrpk config set <key> <value>\n----"
         },
         {
           "type": "section",
@@ -3390,6 +3429,8 @@
       "_note": "Linux-only command. The v26.2.1-rc2 tree data wrongly reported darwin support, so pin the platform here."
     },
     "rpk cloud byoc": {
+      "description": "Manage a Redpanda Cloud BYOC agent.\n\nFor BYOC, Redpanda installs an agent service in your owned cluster. The agent\nthen proceeds to provision further infrastructure and eventually, a full\nRedpanda cluster.\n\nThe BYOC command runs Terraform to create and start the agent. You first need\na redpanda-id (or cluster ID); this is used to get the details of how your\nagent should be provisioned. You can create a BYOC cluster in our cloud UI\nand then come back to this command to complete the process.\n\n`rpk` runs the BYOC plugin version that is pinned to your cluster, and downloads\nit if needed. The `validate` subcommand (`rpk cloud byoc aws validate`, and the same\nfor `gcp` and `azure`) does not need `--redpanda-id`. Because it has no cluster\nto pin to, it uses the latest plugin version.\n\nTo skip the version check and run the installed plugin as is, set\n`RPK_CLOUD_SKIP_VERSION_CHECK=1` (or `true`). This applies only when a plugin is\nalready installed. If no plugin is installed, `rpk` still downloads one.\n",
+      "upstream_ref": "redpanda-data/streaming-enterprise#1251",
       "flags": {
         "client-id": {
           "description": "Client ID of the Redpanda Cloud service account.",
@@ -3529,7 +3570,7 @@
       "description": "Switch to a manual environment, or select an Agentic Data Plane environment by name or id."
     },
     "rpk ai env list": {
-      "description": "List environments (current org's live Agentic Data Plane envs + local manual envs).",
+      "description": "List the Agentic Data Plane environments in the logged-in organization and your manual environments in one table.\n\nThe ID column shows the Agentic Data Plane environment ID. `rpk ai env use` and `rpk ai auth login --env` accept either the ID or the name.\n\nUse `-o wide` to add each environment's region and adp-api URL. Use `-o json` or `-o yaml` to print one object per environment for scripts and coding agents, with these fields: `name`, `id`, `kind` (`cloud` or `manual`), `state`, `reachable` (whether the environment advertises an AI Gateway URL yet), `network`, `region`, `ai_gateway_url`, `adp_api_url`, and `current`.",
       "flags": {
         "local": {
           "description": "skip the live Agentic Data Plane environments lookup; show only local manual environments."
@@ -3544,7 +3585,7 @@
           "title": "Mode details",
           "position": "after_usage",
           "headingLevel": 2,
-          "content": "=== Development mode\n\nDevelopment mode (`development` or `dev`) includes the following development-only settings:\n\n* Sets `developer_mode` to `true`. This starts Redpanda with dev-mode only settings, including:\n** No minimal memory limits are enforced.\n** No core assignment rules for Redpanda brokers are enforced.\n** Enables write caching, which is a relaxed mode of `acks=all` that acknowledges a message as soon as it is received and acknowledged on a majority of brokers, without waiting for it to fsync to disk. This provides lower latency while still ensuring that a majority of brokers acknowledge the write. For more information, or to disable this, see xref:develop:manage-topics/config-topics.adoc#configure-write-caching[write caching].\n** Bypasses `fsync` (from https://docs.seastar.io/master/structseastar_1_1reactor%5F%5Foptions.html#ad66cb23f59ed5dfa8be8189313988692[Seastar option `unsafe_bypass_fsync`^]), which results in unrealistically fast clusters and may result in data loss.\n* Sets `overprovisioned` to `true`. Redpanda expects a dev system to be an overprovisioned environment. Based on a https://docs.seastar.io/master/structseastar_1_1reactor%5F%5Foptions.html#a0caf6c2ad579b8c22e1352d796ec3c1d[Seastar option^], setting `overprovisioned` disables thread affinity, zeros idle polling time, and disables busy-poll for disk I/O.\n* Sets all autotuner xref:reference:rpk/rpk-redpanda/rpk-redpanda-tune-list.adoc#tuners[tuners] to `false`. The tuners are intended to run only for production mode.\n\n=== Production mode\n\nProduction mode (`production` or `prod`) disables dev-mode settings:\n\n* `developer_mode: false`\n* `overprovisioned: false`\n\nIt also enables a set of tuners of the autotuner. For descriptions about the tuners, see xref:reference:rpk/rpk-redpanda/rpk-redpanda-tune-list.adoc#tuners[Tuners] in the xref:reference:rpk/rpk-redpanda/rpk-redpanda-tune-list.adoc[rpk redpanda tune list] command reference.\n\n=== Recovery mode\n\nRecovery mode (`recovery`) sets the broker configuration property `recovery_mode_enabled` to `true`. This provides a stable environment for troubleshooting and restoring a failed cluster."
+          "content": "=== Development mode\n\nDevelopment mode (`development` or `dev`) includes the following development-only settings:\n\n* Sets `developer_mode` to `true`. This starts Redpanda with dev-mode only settings, including:\n** No minimal memory limits are enforced.\n** No core assignment rules for Redpanda brokers are enforced.\n** Enables write caching, which is a relaxed mode of `acks=all` that acknowledges a message as soon as it is received and acknowledged on a majority of brokers, without waiting for it to fsync to disk. This provides lower latency while still ensuring that a majority of brokers acknowledge the write. For more information, or to disable this, see xref:develop:manage-topics/config-topics.adoc#configure-write-caching[write caching].\n** Bypasses `fsync` (from https://docs.seastar.io/master/structseastar_1_1reactor%5F%5Foptions.html#ad66cb23f59ed5dfa8be8189313988692[Seastar option `unsafe_bypass_fsync`^]), which results in unrealistically fast clusters and may result in data loss.\n* Sets `overprovisioned` to `true`. Redpanda expects a dev system to be an overprovisioned environment. Based on a https://docs.seastar.io/master/structseastar_1_1reactor%5F%5Foptions.html#a0caf6c2ad579b8c22e1352d796ec3c1d[Seastar option^], setting `overprovisioned` disables thread affinity, zeros idle polling time, and disables busy-poll for disk I/O.\n* Sets all autotuner xref:reference:rpk/rpk-redpanda/rpk-redpanda-tune-list.adoc#tuners[tuners] to `false`. The tuners are intended to run only for production mode.\n* Turns on xref:manage:security/protected-mode.adoc[protected mode] while the `protected_mode` cluster property is unset. Admin API, Kafka, Schema Registry, and HTTP Proxy listeners without authentication or mTLS accept only loopback clients. Clusters created with Redpanda 26.2 or earlier keep protected mode off unless `protected_mode` is set explicitly.\n\n=== Production mode\n\nProduction mode (`production` or `prod`) disables dev-mode settings:\n\n* `developer_mode: false`\n* `overprovisioned: false`\n\nWhile the `protected_mode` cluster property is unset, production mode leaves xref:manage:security/protected-mode.adoc[protected mode] off after you restart the broker, so listeners without authentication accept remote clients. Switching to production mode doesn't add authentication. Before you serve remote clients, configure authentication or mTLS on each listener.\n\nIt also enables a set of tuners of the autotuner. For descriptions about the tuners, see xref:reference:rpk/rpk-redpanda/rpk-redpanda-tune-list.adoc#tuners[Tuners] in the xref:reference:rpk/rpk-redpanda/rpk-redpanda-tune-list.adoc[rpk redpanda tune list] command reference.\n\n=== Recovery mode\n\nRecovery mode (`recovery`) sets the broker configuration property `recovery_mode_enabled` to `true`. This provides a stable environment for troubleshooting and restoring a failed cluster."
         }
       ],
       "platforms": [
@@ -3580,11 +3621,33 @@
     },
     "rpk cluster brokers decommission": {
       "pageAliases": "reference:rpk/rpk-redpanda/rpk-redpanda-admin-brokers-decommission.adoc",
-      "introducedInVersion": "v26.2.1"
+      "introducedInVersion": "v26.2.1",
+      "flags": {
+        "poll-interval": {
+          "introducedInVersion": "v26.3.1"
+        },
+        "wait": {
+          "introducedInVersion": "v26.3.1"
+        },
+        "wait-timeout": {
+          "introducedInVersion": "v26.3.1"
+        }
+      }
     },
     "rpk cluster brokers decommission-status": {
       "pageAliases": "reference:rpk/rpk-redpanda/rpk-redpanda-admin-brokers-decommission-status.adoc",
-      "introducedInVersion": "v26.2.1"
+      "introducedInVersion": "v26.2.1",
+      "flags": {
+        "poll-interval": {
+          "introducedInVersion": "v26.3.1"
+        },
+        "wait": {
+          "introducedInVersion": "v26.3.1"
+        },
+        "wait-timeout": {
+          "introducedInVersion": "v26.3.1"
+        }
+      }
     },
     "rpk cluster brokers recommission": {
       "pageAliases": "reference:rpk/rpk-redpanda/rpk-redpanda-admin-brokers-recommission.adoc",
@@ -3833,7 +3896,15 @@
       "introducedInVersion": "0.2.26"
     },
     "rpk ai policy list": {
-      "introducedInVersion": "0.2.26"
+      "introducedInVersion": "0.2.26",
+      "flags": {
+        "page-size": {
+          "introducedInVersion": "0.2.122"
+        },
+        "page-token": {
+          "introducedInVersion": "0.2.122"
+        }
+      }
     },
     "rpk ai policy update": {
       "introducedInVersion": "0.2.26"
@@ -3895,6 +3966,9 @@
       "flags": {
         "format": {
           "introducedInVersion": "v26.2.1"
+        },
+        "types": {
+          "introducedInVersion": "v26.3.1"
         }
       }
     },
@@ -4016,9 +4090,21 @@
         }
       }
     },
+    "rpk shadow task": {
+      "introducedInVersion": "v26.3.1",
+      "selfHostedOnly": true
+    },
+    "rpk shadow task pause": {
+      "introducedInVersion": "v26.3.1",
+      "selfHostedOnly": true
+    },
+    "rpk shadow task resume": {
+      "introducedInVersion": "v26.3.1",
+      "selfHostedOnly": true
+    },
     "rpk ai docs": {
       "introducedInVersion": "0.2.92",
-      "description": "Read published Agentic Data Plane guides and command references without signing in.\n\nWith no path, browse a searchable picker in an interactive terminal, or print an index when piped. Page paths are relative to the ADP documentation, such as `cli` or `connect/coding-agents`. Full ADP documentation URLs also work.\n\nIn a terminal, output renders Markdown with `less -FRX` in secure mode when available. The `PAGER` environment variable is not used. Piped output is plain Markdown. Use `-o json` or `-o yaml` for structured documents and catalogs, `-o markdown` for raw Markdown, or `--non-interactive` to avoid prompts and paging. The default `table` and `wide` formats select terminal-aware output.\n\nSearch matches catalog titles, paths, and descriptions, not page bodies. Documentation tracks the published website, not your installed CLI version. Use a command's `--help` output for the flags your installation supports.\n\nResponses are cached for one hour. On temporary network failures, an older cached response is returned with a warning and `stale=true` in structured output. Use `--refresh` to require a fresh response instead."
+      "description": "Read published Agentic Data Plane guides and command references without signing in.\n\nWith no path, browse a searchable picker in an interactive terminal, or print an index when piped. Page paths are relative to the Agentic Data Plane documentation, such as `cli` or `connect/coding-agents`. Full Agentic Data Plane documentation URLs also work.\n\nIn a terminal, output renders Markdown with `less -FRX` in secure mode when available. The `PAGER` environment variable is not used. Piped output is plain Markdown. Use `-o json` or `-o yaml` for structured documents and catalogs, `-o markdown` for raw Markdown, or `--non-interactive` to avoid prompts and paging. The default `table` and `wide` formats select terminal-aware output.\n\nSearch matches catalog titles, paths, and descriptions, not page bodies. Documentation tracks the published website, not your installed CLI version. Use a command's `--help` output for the flags your installation supports.\n\nResponses are cached for one hour. On temporary network failures, an older cached response is returned with a warning and `stale=true` in structured output. Use `--refresh` to require a fresh response instead."
     },
     "rpk ai docs search": {
       "introducedInVersion": "0.2.92",
@@ -4081,7 +4167,15 @@
       ]
     },
     "rpk ai secret list": {
-      "introducedInVersion": "0.2.92"
+      "introducedInVersion": "0.2.92",
+      "flags": {
+        "page-size": {
+          "introducedInVersion": "0.2.122"
+        },
+        "page-token": {
+          "introducedInVersion": "0.2.122"
+        }
+      }
     },
     "rpk ai secret update": {
       "introducedInVersion": "0.2.92",
@@ -4147,14 +4241,48 @@
     },
     "rpk ai budget create": {
       "introducedInVersion": "0.2.94",
+      "description": "Create a budget for an LLM provider, a team, an agent, a person or service account, or the agents with matching tags. Use the subcommand named for what the budget covers. To create a budget from a manifest instead, run `rpk ai budget create NAME -f FILE`.",
+      "_note": "Source help says \"subcommands below\", which is wrong in the parent rpk ai budget table, and single-quotes the manifest command."
+    },
+    "rpk ai budget create agent": {
       "flags": {
-        "limit-usd": {
-          "introducedInVersion": "0.2.98"
-        },
-        "warn-at-usd": {
-          "introducedInVersion": "0.2.98"
+        "name": {
+          "description": "Budget ID. Defaults to an ID derived from what the budget covers and the period."
         }
-      }
+      },
+      "_note": "Description states the default in prose so the generator does not render the prose default as a code literal."
+    },
+    "rpk ai budget create agent-tags": {
+      "flags": {
+        "name": {
+          "description": "Budget ID. Defaults to an ID derived from what the budget covers and the period."
+        }
+      },
+      "_note": "Description states the default in prose so the generator does not render the prose default as a code literal."
+    },
+    "rpk ai budget create llm": {
+      "flags": {
+        "name": {
+          "description": "Budget ID. Defaults to an ID derived from what the budget covers and the period."
+        }
+      },
+      "_note": "Description states the default in prose so the generator does not render the prose default as a code literal."
+    },
+    "rpk ai budget create team": {
+      "flags": {
+        "name": {
+          "description": "Budget ID. Defaults to an ID derived from what the budget covers and the period."
+        }
+      },
+      "_note": "Description states the default in prose so the generator does not render the prose default as a code literal."
+    },
+    "rpk ai budget create user": {
+      "flags": {
+        "name": {
+          "description": "Budget ID. Defaults to an ID derived from what the budget covers and the period."
+        }
+      },
+      "_note": "Description states the default in prose so the generator does not render the prose default as a code literal."
     },
     "rpk ai budget delete": {
       "introducedInVersion": "0.2.94",
@@ -4168,7 +4296,12 @@
       "introducedInVersion": "0.2.94"
     },
     "rpk ai budget list": {
-      "introducedInVersion": "0.2.94"
+      "introducedInVersion": "0.2.94",
+      "flags": {
+        "team": {
+          "introducedInVersion": "0.2.122"
+        }
+      }
     },
     "rpk ai budget update": {
       "introducedInVersion": "0.2.94",
@@ -4193,11 +4326,25 @@
     "rpk ai effective-policy-set list": {
       "introducedInVersion": "0.2.94"
     },
+    "rpk ai egress-credential attach": {
+      "flags": {
+        "policy-id": {
+          "description": "ID of the connect policy. The request policy ID is the connect policy ID with `-http` appended. Defaults to an ID derived from the credential and host."
+        }
+      },
+      "_note": "Description states the default in prose so the generator does not render the prose default as a code literal."
+    },
     "rpk ai guardrail": {
       "introducedInVersion": "0.2.94"
     },
     "rpk ai guardrail create": {
-      "introducedInVersion": "0.2.94"
+      "introducedInVersion": "0.2.94",
+      "flags": {
+        "content-filter.categories": {
+          "description": "Turn on a content filter category, as `CATEGORY=JSON`. For the category names your guardrail's engine supports, run `rpk ai guardrail list-types --engine <engine>`. In the JSON value, `action.input` and `action.output` set what happens to prompts and replies: `ACTION_NONE`, `ACTION_DETECT`, or `ACTION_BLOCK`. For each direction you check, also set `inputStrength` or `outputStrength`: `STRENGTH_LOW`, `STRENGTH_MEDIUM`, or `STRENGTH_HIGH`. A category you leave out is off. Repeat the flag for each category."
+        }
+      },
+      "_note": "Source help points to the ListGuardrailTypes RPC and omits the value format. Value schema verified against ContentFilterPolicy.Category in cloudv2 proto/public/cloud/redpanda/api/adp/v1alpha2/guardrail.proto at adp/v0.2.139."
     },
     "rpk ai guardrail delete": {
       "introducedInVersion": "0.2.94",
@@ -4213,11 +4360,22 @@
     "rpk ai guardrail list": {
       "introducedInVersion": "0.2.94"
     },
-    "rpk ai guardrail providers": {
-      "introducedInVersion": "0.2.94"
+    "rpk ai guardrail test": {
+      "flags": {
+        "content-filter.categories": {
+          "description": "Turn on a content filter category, as `CATEGORY=JSON`. For the category names your guardrail's engine supports, run `rpk ai guardrail list-types --engine <engine>`. In the JSON value, `action.input` and `action.output` set what happens to prompts and replies: `ACTION_NONE`, `ACTION_DETECT`, or `ACTION_BLOCK`. For each direction you check, also set `inputStrength` or `outputStrength`: `STRENGTH_LOW`, `STRENGTH_MEDIUM`, or `STRENGTH_HIGH`. A category you leave out is off. Repeat the flag for each category."
+        }
+      },
+      "_note": "Source help points to the ListGuardrailTypes RPC and omits the value format. Value schema verified against ContentFilterPolicy.Category in cloudv2 proto/public/cloud/redpanda/api/adp/v1alpha2/guardrail.proto at adp/v0.2.139."
     },
     "rpk ai guardrail update": {
-      "introducedInVersion": "0.2.94"
+      "introducedInVersion": "0.2.94",
+      "flags": {
+        "content-filter.categories": {
+          "description": "Turn on a content filter category, as `CATEGORY=JSON`. For the category names your guardrail's engine supports, run `rpk ai guardrail list-types --engine <engine>`. In the JSON value, `action.input` and `action.output` set what happens to prompts and replies: `ACTION_NONE`, `ACTION_DETECT`, or `ACTION_BLOCK`. For each direction you check, also set `inputStrength` or `outputStrength`: `STRENGTH_LOW`, `STRENGTH_MEDIUM`, or `STRENGTH_HIGH`. A category you leave out is off. Repeat the flag for each category. The categories you pass replace the guardrail's full set of categories."
+        }
+      },
+      "_note": "Source help points to the ListGuardrailTypes RPC and omits the value format. Value schema verified against ContentFilterPolicy.Category in cloudv2 proto/public/cloud/redpanda/api/adp/v1alpha2/guardrail.proto at adp/v0.2.139."
     },
     "rpk ai ingest-feedback": {
       "introducedInVersion": "0.2.94"
@@ -4369,19 +4527,48 @@
       "introducedInVersion": "0.2.94"
     },
     "rpk ai trace": {
-      "introducedInVersion": "0.2.94"
-    },
-    "rpk ai trace count": {
-      "introducedInVersion": "0.2.94"
+      "introducedInVersion": "0.2.94",
+      "description": "Read the traces of agent runs and of calls only the AI gateway saw.\n\n`list` finds traces, `get` prints one trace's summary, `span list` its spans, and `span get` one span's content. Listing needs `dataplane_adp_trace_list`; reading a trace needs `dataplane_adp_trace_get`, and its content is redacted where you may not read it.",
+      "_note": "Source help says 'get prints one trace's summary and spans', but apps/rpai/internal/cmd/trace/get.go printTrace renders only the header in text mode, and get's own help says 'trace span list prints its spans'. Remove once the rpai help is fixed."
     },
     "rpk ai trace get": {
-      "introducedInVersion": "0.2.94"
+      "introducedInVersion": "0.2.94",
+      "description": "Read one trace and print its summary. `rpk ai trace span list` prints its spans.\n\n`<trace>` is the trace ID (as `rpk ai trace list` prints it), `traces/<id>`, or an Agentic Data Plane UI trace link, which also supplies the start time. `--start-time` (the trace's start, from `rpk ai trace list -o json`) makes the read faster. `-o json` and `-o yaml` print the `GetTraceResponse`.\n\nExit codes: 0 on success; 4 with `--fail-on-error` when the trace ended in error or incomplete; 1 on an error; 3 when not authenticated.",
+      "_note": "DOC-2686 item 4: works around the rpk-docs generator leaking __INLINE_CODE_n__ placeholders for a flag inside a single-quoted command in the source help (fix planned in redpanda-data/docs-extensions-and-macros#447). Remove once that fix ships and the pages are re-rendered.",
+      "flags": {
+        "fail-on-error": {
+          "introducedInVersion": "0.2.100"
+        }
+      }
     },
     "rpk ai trace list": {
-      "introducedInVersion": "0.2.94"
-    },
-    "rpk ai trace tool-set": {
-      "introducedInVersion": "0.2.94"
+      "introducedInVersion": "0.2.94",
+      "flags": {
+        "agent": {
+          "introducedInVersion": "0.2.100"
+        },
+        "conversation": {
+          "introducedInVersion": "0.2.100"
+        },
+        "errors": {
+          "introducedInVersion": "0.2.100"
+        },
+        "limit": {
+          "introducedInVersion": "0.2.100"
+        },
+        "since": {
+          "introducedInVersion": "0.2.100"
+        },
+        "status": {
+          "introducedInVersion": "0.2.100"
+        },
+        "until": {
+          "introducedInVersion": "0.2.100"
+        },
+        "user": {
+          "introducedInVersion": "0.2.100"
+        }
+      }
     },
     "rpk ai oauth-client delete": {
       "flags": {
@@ -4394,6 +4581,162 @@
       "flags": {
         "dry-run": {
           "introducedInVersion": "0.2.98"
+        }
+      }
+    },
+    "rpk ai trace span": {
+      "introducedInVersion": "0.2.100"
+    },
+    "rpk ai trace span get": {
+      "introducedInVersion": "0.2.100"
+    },
+    "rpk ai trace span list": {
+      "introducedInVersion": "0.2.100"
+    },
+    "rpk ai doctor": {
+      "introducedInVersion": "0.2.110"
+    },
+    "rpk ai agent create": {
+      "_note": "Stopgap: the generator's flag auto-backticking splits shell idioms in the source help (`set -e` rendered as set `-e`; `policy create --agent <name> --template <template>` split into separate code spans). Remove these description overrides once the generator handles them (DOC-2686) or rpai help text changes.",
+      "description": "Create an agent. Defaults to a managed agent populated from the spec flags; `--self-managed` registers the metadata-only variant.\n\nA new agent has no access until a policy names it as principal. Pass `--policy-template` to bind a template in the same command, or bind one after create:\n\n[,text]\n----\nrpk ai policy create --agent <name> --template sandboxed\nrpk ai policy create --agent <name> --cedar-file policy.cedar\n----\n\n`--policy-template` checks the template before creating the agent. If binding it then fails, the agent still exists. The command prints the agent on stdout and exits non-zero, so a script running under `set -e` stops with the agent already created.",
+      "upstream_ref": "https://redpandadata.atlassian.net/browse/DOC-2686",
+      "flags": {
+        "policy-template": {
+          "introducedInVersion": "0.2.110",
+          "upstream_ref": "https://redpandadata.atlassian.net/browse/DOC-2686",
+          "description": "policy template to bind to the new agent: readonly, sandboxed, standard, full (least to most access), or policyTemplates/<id>. Creates the policy <name>-access, as `rpk ai policy create --agent <name> --template <template>` does."
+        }
+      }
+    },
+    "rpk cluster fencing": {
+      "introducedInVersion": "v26.3.1",
+      "content": [
+        {
+          "type": "cloud-only",
+          "position": "after_header",
+          "content": "NOTE: This command is only supported in BYOC and Dedicated clusters."
+        }
+      ]
+    },
+    "rpk cluster fencing config": {
+      "introducedInVersion": "v26.3.1",
+      "content": [
+        {
+          "type": "cloud-only",
+          "position": "after_header",
+          "content": "NOTE: This command is only supported in BYOC and Dedicated clusters."
+        }
+      ]
+    },
+    "rpk cluster fencing config template": {
+      "introducedInVersion": "v26.3.1",
+      "content": [
+        {
+          "type": "cloud-only",
+          "position": "after_header",
+          "content": "NOTE: This command is only supported in BYOC and Dedicated clusters."
+        }
+      ]
+    },
+    "rpk cluster fencing config update": {
+      "introducedInVersion": "v26.3.1",
+      "content": [
+        {
+          "type": "cloud-only",
+          "position": "after_header",
+          "content": "NOTE: This command is only supported in BYOC and Dedicated clusters."
+        }
+      ]
+    },
+    "rpk cluster fencing disable": {
+      "introducedInVersion": "v26.3.1",
+      "content": [
+        {
+          "type": "cloud-only",
+          "position": "after_header",
+          "content": "NOTE: This command is only supported in BYOC and Dedicated clusters."
+        }
+      ]
+    },
+    "rpk cluster fencing enable": {
+      "introducedInVersion": "v26.3.1",
+      "content": [
+        {
+          "type": "cloud-only",
+          "position": "after_header",
+          "content": "NOTE: This command is only supported in BYOC and Dedicated clusters."
+        }
+      ]
+    },
+    "rpk cluster fencing status": {
+      "introducedInVersion": "v26.3.1",
+      "content": [
+        {
+          "type": "cloud-only",
+          "position": "after_header",
+          "content": "NOTE: This command is only supported in BYOC and Dedicated clusters."
+        }
+      ]
+    },
+    "rpk topic storage": {
+      "introducedInVersion": "v26.3.1",
+      "selfHostedOnly": true
+    },
+    "rpk topic storage describe": {
+      "description": "Describe the topic storage status.\n\nThis command prints detailed information about the cloud storage status of a\ntopic. The information is divided into four sections.\n\nBy default, only the SUMMARY and SIZE sections are printed. Use the section\nflags to print specific sections, or `--print-all` to print all four.\n\nSUMMARY\n\nThe summary section contains general information about the topic, the cloud\nstorage mode (one of disabled, write_only, read_only, full, read_replica,\ncloud_topic, cloud_topic_read_replica, and tiered_cloud_topic),\nand the delta in milliseconds since the last upload of either the partition\nmanifest or a segment. The last upload delta is not shown for `cloud_topic` and\n`cloud_topic_read_replica` topics.\n\nOFFSET\n\nThe offset section contains the start and last offsets (inclusive) per\npartition of data available in both the cloud and on local disk.\n\nSIZE\n\nFor tiered storage topics, the size section contains the total bytes per\npartition in the cloud and on local disk, the total size of the log of each\npartition (excluding cloud and local overlap), and the number of segments in\nthe cloud and on local disk. The cloud segment count does not include segments\nqueued for deletion.\n\nFor cloud topics, the size section shows the local log size, the L0 (level\nzero) and L1 (level one) byte breakdown, the total bytes, and the number of L1\nextents. For `tiered_cloud_topic`, the local segment count is also shown.\n\nSYNC\n\nThe sync section contains the state of cloud synchronization: milliseconds\nsince the last upload of the partition manifest, milliseconds since the last\nsegment upload, milliseconds since the last manifest sync (for read replicas),\nand whether the remote metadata has a pending update to include all uploaded\nsegments.\n",
+      "pageAliases": "reference:rpk/rpk-topic/rpk-topic-describe-storage.adoc",
+      "upstream_ref": "redpanda-data/streaming-enterprise#1251",
+      "flags": {
+        "human-readable": {
+          "description": "Print times (in milliseconds) and byte values in human-readable units (for example, 1.2 GiB, 3m 20s)."
+        }
+      },
+      "selfHostedOnly": true,
+      "introducedInVersion": "v26.3.1"
+    },
+    "rpk topic storage mode-migration": {
+      "introducedInVersion": "v26.3.1",
+      "selfHostedOnly": true
+    },
+    "rpk topic storage mode-migration describe": {
+      "introducedInVersion": "v26.3.1",
+      "selfHostedOnly": true
+    },
+    "rpk topic storage mode-migration migrate-tiered": {
+      "introducedInVersion": "v26.3.1",
+      "selfHostedOnly": true
+    },
+    "rpk topic storage mode-migration retry": {
+      "introducedInVersion": "v26.3.1",
+      "selfHostedOnly": true
+    },
+    "rpk ai agent list": {
+      "flags": {
+        "page-size": {
+          "introducedInVersion": "0.2.122"
+        },
+        "page-token": {
+          "introducedInVersion": "0.2.122"
+        }
+      }
+    },
+    "rpk ai trigger list": {
+      "flags": {
+        "page-size": {
+          "introducedInVersion": "0.2.122"
+        },
+        "page-token": {
+          "introducedInVersion": "0.2.122"
+        }
+      }
+    },
+    "rpk ai trigger runs": {
+      "flags": {
+        "page-size": {
+          "introducedInVersion": "0.2.122"
+        },
+        "page-token": {
+          "introducedInVersion": "0.2.122"
         }
       }
     }

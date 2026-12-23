@@ -195,6 +195,45 @@ programCli
   })
 
 /**
+ * get-connect-version
+ *
+ * @description
+ * Fetches the highest stable Redpanda Connect release from GitHub and prints it as a
+ * CONNECT_VERSION= line (for example "CONNECT_VERSION=4.110.0"). The version has no
+ * leading "v". That is the form `generate update-connect-version` writes to the
+ * latest-connect-version attribute.
+ *
+ * @why
+ * Redpanda Connect is released separately from Redpanda core. Scripts and agents that need
+ * the current Connect version, for example to pin an image tag or compare against
+ * antora.yml, can read it from this command instead of calling the GitHub API themselves.
+ *
+ * @example
+ * # Get the highest stable Connect version
+ * npx doc-tools get-connect-version
+ * # Output: CONNECT_VERSION=4.110.0
+ *
+ * # Use in scripts
+ * eval "$(npx doc-tools get-connect-version)"
+ * echo "image: redpandadata/connect:$CONNECT_VERSION"
+ *
+ * @requirements
+ * - Internet connection to access GitHub API
+ * - GitHub API rate limits apply (60 requests/hour unauthenticated)
+ */
+programCli
+  .command('get-connect-version')
+  .description('Print the highest stable Redpanda Connect version')
+  .action(async () => {
+    try {
+      await require('../tools/get-connect-version.js')()
+    } catch (err) {
+      console.error(`Error: ${err.message}`)
+      process.exit(1)
+    }
+  })
+
+/**
  * get-antora-value
  *
  * @description
@@ -1697,7 +1736,7 @@ automation
   .option('--print-summary', 'Print PR summary (for GitHub Actions)')
   .option('--summary-file <path>', 'Write PR summary to file (for GitHub Actions)')
   .option('--show-info', 'Include info-level validation messages')
-  .option('--check-output [report-file]', 'Check every generated command and flag description: the text matches its source and each code span covers a whole token. Exits 1 on any violation, and writes one line per violation to report-file when given')
+  .option('--check-output [report-file]', 'Check every generated description, section, examples block, summary, and flag row against its source (same words, punctuation, code lines, whole-token code spans, block languages), then render every generated page and check it for Asciidoctor warnings, flattened lists, printed backticks, and markup in the description attribute. Exits 1 on any violation, and writes one line per violation to report-file when given')
   .option('--docs-root <dir>', 'Docs checkout whose pages docs.redpanda.com URLs are converted into xrefs against (default: the current repo when it holds antora.yml)')
   .option('--lender <path...>', 'Other component checkouts read into the same catalog, so URLs that point at their pages become component-qualified xrefs (for example ../rp-connect-docs)')
   .option('--target-branch <branch>', 'Docs branch the output is for. On beta, v/*, and v-WIP/* the rpk ai docs, which main owns, are left untouched. Defaults to GITHUB_BASE_REF, then the checked-out branch.')
@@ -3580,6 +3619,7 @@ programCli
   .option('--skip-rules <list>', 'Comma-separated rule ids to skip')
   .option('--only-rules <list>', 'Comma-separated rule ids to run exclusively')
   .option('--reviewed <file>', 'Diff mode: skip declarations whose fingerprint is listed in <file> (already reviewed on an earlier push)')
+  .option('--closed <file>', 'Diff mode: declaration keys a review on this PR already closed (one per line). A touched declaration with one of these keys is not reviewed again and is reported under summary.closedChangedDeclarations')
   .option('--reviewer-comments <file>', 'Diff mode: skip declarations whose text a human reviewer wrote in one of the comment bodies in <file> (a JSON array of strings)')
   .option('--strict', 'Exit 1 when any error-severity finding exists (default: always exit 0 - suggest, never block)')
   .option('--list-rules', 'Print every rule (id, surfaces, severity, description, why, standard) and exit. Honors --surface and --format.')
@@ -3766,6 +3806,52 @@ programCli
     const result = declaredChanges(body)
     if (result.declared && options.output) fs.writeFileSync(options.output, result.text)
     console.log(JSON.stringify({ declared: result.declared, sections: result.sections, hash: result.hash }))
+  })
+
+/**
+ * build-review
+ *
+ * @description
+ * Builds the one PR review the doc-strings review workflow posts per run,
+ * from the findings.json its model writes and the lint report it ran on:
+ * one inline comment per issue, style findings kept for the job summary,
+ * declarations already reviewed on the PR never commented on again, lines
+ * mapped from the merge commit to the PR head and checked against the PR's
+ * hunks, and every suggestion re-linted before it is posted. Writes
+ * review.json, review-fallback.json (every comment in the body, for a 422),
+ * keys.txt and summary.md, and prints what it decided as one JSON line. A
+ * missing or unreadable findings.json exits 1 and closes nothing.
+ *
+ * @why
+ * The model only writes findings.json. How many comments a run posts, where
+ * they anchor, and which declarations it closes are decided here,
+ * mechanically, and the eval runs the same code the workflow does.
+ *
+ * @example
+ * # What the doc-strings review runs after its Claude step
+ * npx doc-tools build-review --findings findings.json --lint lint-findings.json \
+ *   --closed closed.txt --base "$BASE" --head-sha "$HEAD_SHA" \
+ *   --self-check-base "$BASE" --out-dir "$RUNNER_TEMP/review"
+ */
+programCli
+  .command('build-review')
+  .description('Build the doc-strings PR review (one comment per issue) from the review model\'s findings.json')
+  .requiredOption('--findings <file>', 'findings.json the review model wrote (a missing or unreadable file exits 1 and closes nothing)')
+  .requiredOption('--lint <file>', 'lint-findings.json the review ran on (lint-strings --diff --format json)')
+  .option('--repo <path>', 'Checkout the lint ran on', '.')
+  .option('--closed <file>', 'Declaration keys already closed on the PR (its markers and the cached keys)')
+  .option('--base <ref>', 'Take the PR\'s hunks from git diff <base>...<head-ref>, the commits the lint ran on')
+  .option('--pr-files <file>', 'Take the hunks from gh api --paginate repos/OWNER/REPO/pulls/N/files output instead of --base')
+  .option('--head-ref <ref>', 'Commit holding the PR head (default: HEAD^2 on a merge commit, otherwise HEAD)')
+  .option('--head-sha <sha>', 'PR head SHA, sent as the review\'s commit_id')
+  .option('--committable <bool>', 'Carry rewrites in suggestion blocks (true) or text blocks (false)', 'true')
+  .option('--style-comments <bool>', 'Also post style-tier findings inline', 'false')
+  .option('--self-check-base <ref>', 'Apply every suggestion to a scratch worktree and re-lint against this base; a suggestion that adds a warning loses its block')
+  .option('--surface <list>', 'Surfaces for the self-check lint (default: all)')
+  .option('--out-dir <dir>', 'Where to write review.json, review-fallback.json, keys.txt and summary.md', '.')
+  .action((options) => {
+    const { runCli } = require('../tools/doc-strings-review')
+    process.exit(runCli(options))
   })
 
 /**

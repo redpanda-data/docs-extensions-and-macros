@@ -279,6 +279,7 @@ const RULES = [
     why: 'Cobra prints the usage string in --help next to the flag and its default, where a closing period reads as clutter. The reference page renders the string as a paragraph and adds the period itself, so the source string never needs one.',
     standard: STANDARD.rpk,
     severity: 'warning',
+    tier: 'style',
     check: (decl) => {
       if (decl.meta.kind !== 'flag') return []
       const text = (decl.string || '').trim()
@@ -294,6 +295,7 @@ const RULES = [
     why: 'The operator flags reference renders each default from the flag itself, so a default written into the usage string duplicates it and goes stale when the default changes.',
     standard: STANDARD.qualityBar,
     severity: 'warning',
+    tier: 'style',
     check: (decl) => {
       if (decl.meta.kind !== 'flag') return []
       const text = (decl.string || '').trim()
@@ -309,6 +311,7 @@ const RULES = [
     why: 'Only flags registered with MarkDeprecated are listed as deprecated on the reference page and warn when used, so a flag that is deprecated in prose only looks current to readers.',
     standard: STANDARD.qualityBar,
     severity: 'info',
+    tier: 'style',
     check: (decl) => {
       if (decl.meta.kind !== 'flag' || decl.meta.deprecated != null) return []
       const text = (decl.string || '').trim()
@@ -324,6 +327,7 @@ const RULES = [
     why: 'Readers who hit a deprecated flag need to know what replaces it or that they can remove it, and the deprecation message is the only place both the CLI warning and the reference page take that from.',
     standard: STANDARD.qualityBar,
     severity: 'info',
+    tier: 'style',
     check: (decl) => {
       if (decl.meta.kind !== 'deprecation') return []
       const text = (decl.string || '').trim()

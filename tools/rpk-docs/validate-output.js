@@ -213,6 +213,24 @@ const VALIDATION_RULES = [
       }
       return issues
     }
+  },
+  {
+    name: 'block-language',
+    description: 'Listing block language that does not match its content',
+    severity: 'warning',
+    // The same invariant the output check applies to generated text, run on
+    // whole pages so override content (sample output tagged [,bash], YAML
+    // tagged as shell) gets the same signal: a [,yaml] block must parse as
+    // a YAML mapping or sequence, a [,json] block as JSON, and a [,bash]
+    // block must start with a command or a "$ " prompt.
+    check: (content) => {
+      const { checkBlockLanguages } = require('./check-output')
+      return checkBlockLanguages(content).map(v => ({
+        line: getLineNumber(content, v.index),
+        message: `${v.reason}. Tag it [,text] (or make it a table) if it is not code in that language.`,
+        severity: 'warning'
+      }))
+    }
   }
 ]
 

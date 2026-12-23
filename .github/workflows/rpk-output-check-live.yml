@@ -1,0 +1,64 @@
+---
+# Runs the rpk-docs output check on docs main's newest rpk snapshot and
+# rpk-overrides.json.
+#
+# The corpus test in this repo runs on a copy of those files
+# (__tests__/docs-data/rpk-snapshot.json and rpk-overrides.json). New help
+# text lands in docs main with every rpk, rpk ai, and connect release, with
+# no file change here, so no PR check in this repo would see a new shape.
+# This run fails when docs main has a violation that is not in
+# __tests__/docs-data/rpk-output-check-known.json, or when the copy is more
+# than one release behind docs main.
+#
+# The bash lives in .github/scripts/rpk-output-check-live.sh.
+name: rpk output check on docs main
+
+on:
+  schedule:
+    # Mondays 08:00 UTC, after the property corpus drift check.
+    - cron: '0 8 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  check:
+    name: Check rpk docs output on docs main
+    runs-on: ubuntu-latest
+    # The bot token reads the private docs repo. Only the default branch gets
+    # it: workflow_dispatch can target any branch, and a branch could change
+    # the script that runs with the token.
+    if: github.ref == 'refs/heads/main'
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-region: ${{ vars.RP_AWS_CRED_REGION }}
+          role-to-assume: arn:aws:iam::${{ secrets.RP_AWS_CRED_ACCOUNT_ID }}:role/${{ vars.RP_AWS_CRED_BASE_ROLE_NAME }}${{ github.event.repository.name }}
+
+      - name: Get secrets from AWS Secrets Manager
+        uses: aws-actions/aws-secretsmanager-get-secrets@v2
+        with:
+          secret-ids: |
+            ,sdlc/prod/github/actions_bot_token
+          parse-json-secrets: true
+
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+
+      - run: npm ci
+
+      # redpanda-data/docs is private, so the default Actions token cannot
+      # read it. The bot token is used for the read only.
+      - name: Check docs main
+        env:
+          GH_TOKEN: ${{ env.ACTIONS_BOT_TOKEN }}
+        run: bash .github/scripts/rpk-output-check-live.sh
