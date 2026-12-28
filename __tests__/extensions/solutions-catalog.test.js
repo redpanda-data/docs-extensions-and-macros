@@ -1537,6 +1537,14 @@ describe('solutions-catalog: verification manifest', () => {
     expect(warningsOf(result)).toMatch(/verification\.json run_at "last Tuesday" is not an ISO 8601 timestamp/)
   })
 
+  test('warns when run_at is not a string, without stopping the build', async () => {
+    const solution = makeSolution('leaderboard', { verification: JSON.stringify({ ...MANIFEST, run_at: { toString: null } }) })
+    const result = await run({ solutions: [solution] })
+    expect(warningsOf(result)).toMatch(/verification\.json run_at must be an ISO 8601 timestamp string/)
+    expect(json(solution.pages[0], 'page-solution').verified.specs).toBe(11)
+    expect(attr(solution.pages[0], 'page-solution-verified-at')).toBeUndefined()
+  })
+
   test('warns when run_at is absent', async () => {
     const { run_at: _omit, ...noRunAt } = MANIFEST
     const solution = makeSolution('leaderboard', { verification: JSON.stringify(noRunAt) })

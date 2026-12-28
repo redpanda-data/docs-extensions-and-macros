@@ -152,7 +152,7 @@ function applyPageAttributes (record, publicRecord, nav) {
     // Step pages show when the solution was last verified without parsing JSON.
     if (publicRecord.verified) {
       const { runAt, redpandaVersion } = publicRecord.verified
-      if (runAt) attrs['page-solution-verified-at'] = String(runAt)
+      if (runAt && typeof runAt === 'string') attrs['page-solution-verified-at'] = runAt
       if (redpandaVersion) attrs['page-solution-verified-version'] = String(redpandaVersion)
     }
     if (publicRecord.categories.length) attrs['page-categories'] = publicRecord.categories.join(', ')

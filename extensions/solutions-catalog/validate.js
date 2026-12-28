@@ -274,6 +274,8 @@ function verificationWarnings (record) {
   const v = record.verified || {}
   const runAt = v.runAt
   if (runAt === undefined) warnings.push(`${VERIFICATION_FILE} has no run_at`)
+  // A non-string run_at is reported by type: interpolating arbitrary JSON can throw.
+  else if (typeof runAt !== 'string') warnings.push(`${VERIFICATION_FILE} run_at must be an ISO 8601 timestamp string`)
   else if (!isIsoTimestamp(runAt)) warnings.push(`${VERIFICATION_FILE} run_at "${runAt}" is not an ISO 8601 timestamp`)
   else {
     // Day granularity: page-git-modified-date carries no time, so a commit
