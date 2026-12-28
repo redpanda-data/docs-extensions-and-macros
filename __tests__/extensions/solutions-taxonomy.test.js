@@ -397,6 +397,17 @@ describe('doc-concepts.json: the scoring inputs, published for recommendations-d
     expect(built.edges.some((e) => /hidden: Kubernetes page/.test(e.reason) || /hidden: rank 3 exceeds max_related 2/.test(e.reason))).toBe(true)
   })
 
+  test('a relationship for a solution the build did not publish is left out of the index', () => {
+    const published = solutions().filter((s) => !s.draft)
+    const withDraft = [...rels, { solutionId: 'sports-data-fanout', docKey: 'streaming:manage:dr.adoc', status: 'rejected', confidence: 0.4, reason: 'Unannounced solution' }]
+    const json = recsIndex.buildDocConceptsIndex({ docs, solutions: published, relationships: withDraft, settings, generatedAt: 'now' })
+    expect(json.relationships.map((r) => r.solutionId)).toEqual(['kafka-migration', 'multiplayer-gaming'])
+    expect(JSON.stringify(json)).not.toMatch(/sports-data-fanout|Unannounced solution/)
+    // Built as a draft (include_drafts), its entry is kept, as the scorer needs it.
+    const preview = recsIndex.buildDocConceptsIndex({ docs, solutions: solutions(), relationships: withDraft, settings, generatedAt: 'now' })
+    expect(preview.relationships.map((r) => r.solutionId)).toContain('sports-data-fanout')
+  })
+
   test('the index is plain JSON, with each concept set in the order the build derived it', () => {
     const json = recsIndex.buildDocConceptsIndex({ docs, solutions: solutions(), relationships: rels, settings, generatedAt: 'now' })
     expect(json).toMatchObject({ version: 1, settings: { maxRelated: 2, minScore: 0.6 } })

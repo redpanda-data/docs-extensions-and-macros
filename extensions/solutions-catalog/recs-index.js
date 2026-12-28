@@ -14,7 +14,8 @@
  *              (solutions.json carries only the display facets, not implied
  *              concepts or legacy category pseudo-concepts), its platform
  *              concept IDs, and the explicit related docs
- *   relationships  the approved and rejected relationships.yml entries
+ *   relationships  the approved and rejected relationships.yml entries of
+ *              those solutions
  *   settings   max_related and min_score as the build applied them
  *   latestVersions  each component's latest version, the only one scored
  *
@@ -44,13 +45,18 @@ function conceptsFromJson (json) {
  * @param {Object} input
  * @param {Array<{key: string, title?: string, url?: string, deployment?: string, concepts: Map}>} input.docs
  * @param {Array<Object>} input.solutions - validated records, as passed to computeRelatedSolutions
- * @param {Array<Object>} input.relationships - resolved approved/rejected entries
+ * @param {Array<Object>} input.relationships - resolved approved/rejected entries; one for a solution
+ *   not in input.solutions is left out
  * @param {{maxRelated: number, minScore: number}} input.settings
  * @param {Object<string, string>} [input.latestVersions] - component name -> latest version
  * @param {string} [input.siteUrl]
  * @param {string} [input.generatedAt]
  */
 function buildDocConceptsIndex ({ docs, solutions, relationships, settings, latestVersions = {}, siteUrl = '', generatedAt = new Date().toISOString() }) {
+  // The file is public. relationships.yml also holds entries for solutions
+  // this build did not publish (an unbuilt draft), so only entries for the
+  // solutions listed here are written.
+  const solutionIds = new Set(solutions.map((s) => s.id))
   return {
     version: INDEX_VERSION,
     generatedAt,
@@ -78,7 +84,7 @@ function buildDocConceptsIndex ({ docs, solutions, relationships, settings, late
       }))
       .sort((a, b) => a.id.localeCompare(b.id)),
     relationships: (relationships || [])
-      .filter((r) => r.status === 'approved' || r.status === 'rejected')
+      .filter((r) => solutionIds.has(r.solutionId) && (r.status === 'approved' || r.status === 'rejected'))
       .map((r) => ({ solutionId: r.solutionId, docKey: r.docKey, status: r.status, confidence: r.confidence === undefined ? null : r.confidence, reason: r.reason || '' }))
       .sort((a, b) => a.solutionId.localeCompare(b.solutionId) || a.docKey.localeCompare(b.docKey)),
   }

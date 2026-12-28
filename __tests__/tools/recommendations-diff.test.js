@@ -311,6 +311,10 @@ describe('recommendations-diff: published data that cannot be read', () => {
     const bad = await cli({ changed: 'nope', root: root(), index: writeIndex(), taxonomy: TAXONOMY_FILE })
     expect(bad.code).toBe(2)
     expect(bad.stderr).toMatch(/git merge-base nope HEAD failed/)
+    // A base that looks like an option is read as a ref, so it fails the same way.
+    const dashed = await cli({ changed: '--all', root: root(), index: writeIndex(), taxonomy: TAXONOMY_FILE })
+    expect(dashed.code).toBe(2)
+    expect(dashed.stderr).toMatch(/git merge-base --all HEAD failed: fatal: Not a valid object name --all/)
   })
 })
 

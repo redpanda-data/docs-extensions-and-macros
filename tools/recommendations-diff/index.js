@@ -53,7 +53,8 @@ const git = (root, args) => spawnSync('git', args, { cwd: root, encoding: 'utf8'
 
 /** Changed .adoc files between the merge base with `base` and HEAD, with git's status letter. */
 function changedFiles (root, base) {
-  const mb = git(root, ['merge-base', base, 'HEAD'])
+  // `--` so a base that starts with a dash is read as a ref, never an option.
+  const mb = git(root, ['merge-base', '--', base, 'HEAD'])
   if (mb.status !== 0) throw new Error(`git merge-base ${base} HEAD failed: ${(mb.stderr || '').trim()}`)
   const mergeBase = mb.stdout.trim()
   const res = git(root, ['diff', '--name-status', '--no-renames', '--diff-filter=ACMD', `${mergeBase}`, 'HEAD', '--', '*.adoc'])
