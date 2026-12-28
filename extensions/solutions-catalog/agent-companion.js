@@ -46,8 +46,9 @@
  * instead of the Design contract.
  *
  * Code, commands, expected output, images, and collapsible sources are dropped.
- * Cross references become live URLs only for the URL shapes the site really
- * serves (see resourceUrl); anything else stays a resource ID in backticks.
+ * Cross references become live URLs for the URL shapes the site really
+ * serves (see resourceUrl) and for any other page the content catalog
+ * resolves (see linkUrl); anything else stays a resource ID in backticks.
  */
 
 const DEFAULT_SITE_URL = 'https://docs.redpanda.com'
@@ -98,6 +99,20 @@ function resourceUrl (id, { slug, siteUrl = DEFAULT_SITE_URL } = {}) {
 }
 
 /**
+ * resourceUrl, then ctx.urlOf for an ID it has no pattern for: the published
+ * path of the page as the content catalog resolves it (another component,
+ * such as cloud-data-platform), joined to the site URL.
+ */
+function linkUrl (id, ctx) {
+  const url = resourceUrl(id, ctx)
+  if (url || !ctx || typeof ctx.urlOf !== 'function') return url
+  const [page, frag] = String(id).split('#')
+  const path = ctx.urlOf(page)
+  if (typeof path !== 'string' || !path.startsWith('/')) return null
+  return `${ctx.siteUrl || DEFAULT_SITE_URL}${path}${frag ? `#${frag}` : ''}`
+}
+
+/**
  * A link to one of this solution's attachments, in Markdown.
  *
  * verification.json is the only file a solution publishes as an attachment,
@@ -130,7 +145,7 @@ function inline (s, ctx) {
     .replace(ATTACHMENT_XREF_RX, (_, mod, p, t) => attachmentRef(p, t, { ...ctx, module: mod }))
     .replace(/link:\{attachmentsdir\}\/([^[]+)\[([^\]]*)\]/g, (_, p, t) => attachmentRef(p, t, ctx))
     .replace(/xref:([^[\s]+)\[([^\]]*)\]/g, (_, id, text) => {
-      const url = resourceUrl(id, ctx)
+      const url = linkUrl(id, ctx)
       const stem = id.replace(/\.adoc.*$/, '')
       // An xref with no text is labeled with the target page's title: this
       // solution's own pages from their source, any other page through
@@ -567,6 +582,8 @@ function findLeaks (markdown) {
  * @param {string} [input.siteUrl] - origin of the live links (default https://docs.redpanda.com)
  * @param {(resourceId: string) => string|undefined} [input.titleOf] - title of a page outside this
  *   solution, for labeling an xref written with empty text
+ * @param {(resourceId: string) => string|undefined} [input.urlOf] - published site-relative path of a page
+ *   in a component resourceUrl has no pattern for, so its xref still becomes a link
  * @param {(target: string, attrs: Object<string,string>) => string|undefined} [input.resolveInclude] - the
  *   whole source of an `include::partial$...[]` target, or undefined when there is none (see
  *   partialResolver). Without it, every partial include is reported in `leaks`.
@@ -578,7 +595,7 @@ function findLeaks (markdown) {
  *   the sections each holds. `warnings` names a core file over CORE_SIZE_WARNING characters and a subsection
  *   too big for one part.
  */
-function generateAgentCompanion ({ slug, pages, verifyScript, siteUrl = DEFAULT_SITE_URL, titleOf, resolveInclude, download }) {
+function generateAgentCompanion ({ slug, pages, verifyScript, siteUrl = DEFAULT_SITE_URL, titleOf, urlOf, resolveInclude, download }) {
   if (!slug) throw new Error('agent-companion: slug is required')
   if (!pages || !pages.index) throw new Error(`agent-companion: ${slug} has no index page`)
   siteUrl = String(siteUrl || DEFAULT_SITE_URL).replace(/\/+$/, '')
@@ -599,7 +616,7 @@ function generateAgentCompanion ({ slug, pages, verifyScript, siteUrl = DEFAULT_
   const productionPage = pages[PRODUCTION_ID] ? read(PRODUCTION_ID) : null
   const titles = Object.fromEntries(steps.map((s) => [s.id, s.page.title]))
   if (productionPage) titles[PRODUCTION_ID] = productionPage.title
-  const ctx = { slug, siteUrl, titles, titleOf }
+  const ctx = { slug, siteUrl, titles, titleOf, urlOf }
   const solutionUrl = `${siteUrl}/solutions/${slug}/`
   const stepUrl = (id) => `${solutionUrl}${id}/`
 
@@ -695,7 +712,7 @@ function generateAgentCompanion ({ slug, pages, verifyScript, siteUrl = DEFAULT_
   if (gaps.length) add(rest, 'Production gaps', gaps)
   const related = String(index.attrs['page-solution-related-docs'] || '').split(',').map((s) => s.trim()).filter(Boolean)
   if (related.length) {
-    add(core, 'Canonical docs', related.map((id) => { const u = resourceUrl(id, ctx); return `- ${u ? `<${u}>` : `\`${id}\``}` }))
+    add(core, 'Canonical docs', related.map((id) => { const u = linkUrl(id, ctx); return `- ${u ? `<${u}>` : `\`${id}\``}` }))
   }
 
   // Reference build: how the reference proves itself. Demo-specific by design.

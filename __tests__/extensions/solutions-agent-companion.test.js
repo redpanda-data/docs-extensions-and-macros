@@ -440,6 +440,14 @@ describe('agent companion: solutions without rules', () => {
     expect(whole(r)).toContain('[other](https://docs.redpanda.com/connect/guides/other/)')
   })
 
+  test('an xref to a component with no URL pattern links through urlOf, else keeps the ID', () => {
+    const one = step('One', '') + '\nSee xref:cloud-data-platform:get-started:byoc.adoc#regions[BYOC] and xref:redpanda-labs:ROOT:index.adoc[Labs].\n'
+    const urlOf = (id) => (id === 'cloud-data-platform:get-started:byoc.adoc' ? '/cloud-data-platform/get-started/byoc/' : undefined)
+    const r = generateAgentCompanion({ slug: 'tiny', pages: { index, one, two: step('Two') }, urlOf })
+    expect(whole(r)).toContain('[BYOC](https://docs.redpanda.com/cloud-data-platform/get-started/byoc/#regions)')
+    expect(whole(r)).toContain('Labs (`redpanda-labs:ROOT:index.adoc`)')
+  })
+
   test('an adapt line without a rule is kept but not numbered', () => {
     const r = generateAgentCompanion({
       slug: 'tiny',
