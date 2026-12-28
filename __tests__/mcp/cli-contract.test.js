@@ -51,6 +51,11 @@ describe('CLI Contract Tests', () => {
       expect(result.success).toBe(true);
     });
 
+    test('get-connect-version command exists', () => {
+      const result = executeCLI('get-connect-version --help');
+      expect(result.success).toBe(true);
+    });
+
     test('lint-strings command exists with the flags the MCP wrapper passes', () => {
       const result = executeCLI('lint-strings --help');
       expect(result.success).toBe(true);
@@ -182,6 +187,18 @@ describe('CLI Contract Tests', () => {
       if (result.success) {
         // Should output CONSOLE_VERSION= format
         expect(result.output).toMatch(/CONSOLE_VERSION=v?\d+\.\d+\.\d+/);
+      } else {
+        // Network errors are acceptable
+        expect(result.stderr || result.error).toBeDefined();
+      }
+    });
+
+    test('get-connect-version prints a CONNECT_VERSION line', () => {
+      const result = executeCLI('get-connect-version');
+
+      if (result.success) {
+        // One NAME=value line, with no leading v on the version
+        expect(result.output.trim()).toMatch(/^CONNECT_VERSION=\d+\.\d+\.\d+$/);
       } else {
         // Network errors are acceptable
         expect(result.stderr || result.error).toBeDefined();

@@ -265,7 +265,7 @@ npx doc-tools generate bundle-openapi --tag <version> [options]
 
 === Version commands
 
-Version commands (`get-redpanda-version`, `get-console-version`) must output key-value pairs in the format:
+Version commands (`get-redpanda-version`, `get-console-version`, `get-connect-version`) must output key-value pairs in the format:
 
 [,bash]
 ----

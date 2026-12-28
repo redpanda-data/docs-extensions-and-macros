@@ -19,7 +19,8 @@
         "properties": {
           "command": { "type": "string", "description": "Full command path, for example 'rpk redpanda tune'. Use 'rpk' for global flags." },
           "flag": { "type": "string", "description": "Flag with its dashes, for example '--dirs'. Omit for the command description." },
-          "invariant": { "type": "string", "enum": ["text-preserved", "whole-token-spans"], "description": "Limit the exception to one invariant. Omit to allow both." },
+          "scope": { "type": "string", "description": "Which generated text the exception covers: 'description' (the default without flag), 'flag' (the default with flag), 'flag row', 'summary', 'examples', or 'section NAME' for an ALL-CAPS section such as 'section TOPICS'.", "pattern": "^(description|flag|flag row|summary|examples|section .+)$" },
+          "invariant": { "type": "string", "enum": ["text-preserved", "punctuation", "code-preserved", "whole-token-spans", "block-language", "cell-shape"], "description": "Limit the exception to one invariant. Omit to allow every invariant." },
           "reason": { "type": "string", "minLength": 1, "description": "Why the output is right even though the check flags it." }
         }
       }
