@@ -1156,7 +1156,7 @@ jobs:
           # only when this SHA does, in a pull request here, and reaches a
           # caller only when it bumps its pin of this workflow. Must be a full
           # commit SHA, never a branch or tag.
-          STANDARDS_REF: df7c6a86695625216882efca562689b36230c386
+          STANDARDS_REF: 2060cd45adb6dbcbd168fdbb7176195ab1fa00bc
         run: |
           set -euo pipefail
           # Stage in a temp file and promote only a non-empty result. Writing
