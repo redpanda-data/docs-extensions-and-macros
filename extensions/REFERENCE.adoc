@@ -893,7 +893,7 @@ antora:
 
 == Related docs
 
-WARNING: Deprecated since 5.43.0 and removed in 6.0. The build logs one warning per run while it is registered. Overviews of solutions carry their related Product Docs in `page-solution.relatedDocs` (see <<Solutions catalog>>), with provenance and a stable ranking instead of a superset category match.
+WARNING: Deprecated since 5.78.0 and removed in 6.0. The build logs one warning per run while it is registered. Overviews of solutions carry their related Product Docs in `page-solution.relatedDocs` (see <<Solutions catalog>>), with provenance and a stable ranking instead of a superset category match.
 
 This extension enhances the connectivity between lab exercises and relevant documentation by dynamically identifying and linking related documentation pages and other lab exercises based on shared categories and deployment types.
 
@@ -918,7 +918,7 @@ antora:
 
 == Related labs
 
-WARNING: Deprecated since 5.43.0 and removed in 6.0. The build logs one warning per run while it is registered. Product Docs pages now receive `page-related-solutions` from <<Solutions catalog>>, which only shows a solution when the score clears a threshold, so the "Suggested labs" block that appeared on every categorized page goes away with it.
+WARNING: Deprecated since 5.78.0 and removed in 6.0. The build logs one warning per run while it is registered. Product Docs pages now receive `page-related-solutions` from <<Solutions catalog>>, which only shows a solution when the score clears a threshold, so the "Suggested labs" block that appeared on every categorized page goes away with it.
 
 This extension enriches documentation pages with links to related lab exercises, facilitating a deeper understanding of the content through practical application. It dynamically assigns related labs to each documentation page based on shared categories and deployment types.
 
