@@ -827,6 +827,9 @@ jobs:
       # for the overrides review) reruns to re-check it.
       recheck_shots: ${{ steps.c.outputs.recheck_shots }}
       recheck_json: ${{ steps.c.outputs.recheck_json }}
+      # The style lint's blockers are src "check", so prior_for() does not
+      # count them. A missing image can be fixed by a delta with no .adoc.
+      recheck_lint: ${{ steps.c.outputs.recheck_lint }}
     steps:
       - uses: actions/download-artifact@v4
         with:
@@ -866,6 +869,7 @@ jobs:
             echo "recheck_ticket=$([[ $(prior_for ticket-delta) -gt 0 ]] && echo true || echo false)"
             echo "recheck_shots=$([[ $(prior_for screenshot-gate) -gt 0 ]] && echo true || echo false)"
             echo "recheck_json=$([[ $(prior_for json-validation) -gt 0 ]] && echo true || echo false)"
+            echo "recheck_lint=$([[ $(jq '[.[] | select(.artifact == "style-lint")] | length' "$PRIOR") -gt 0 ]] && echo true || echo false)"
           } >> "$GITHUB_OUTPUT"
           ADOC=$(grep -cE '\.adoc$' files.txt || true)
           JSON=$(grep -cE '\.json$' files.txt || true)
@@ -1033,13 +1037,281 @@ jobs:
           if-no-files-found: ignore
 
   # ──────────────────────────────────────────────────────────────────────
+  # §4a — deterministic style lint: docs-team-standards' style lint (its
+  # Vale rules plus the xref and image target checks) from the pinned
+  # plugin, on the lines this PR changed. A broken xref target or a
+  # missing image (XrefTarget, ImageTarget) is a merge-blocker: it breaks
+  # the page. Every Vale finding, error or warning, is a suggestion.
+  # adoc_review is handed the same output so Claude neither re-derives nor
+  # repeats it. Blockers always come from the whole PR, not an incremental
+  # delta, so they are recomputed each run (src "check" in the aggregate).
+  # Suggestions on an incremental re-review come from the delta only, so
+  # one the writer already saw is not listed again.
+  # Every "could not lint" path writes a not_run reason (the report lists
+  # it under "Did not run"). Its verdict is pass unless earlier lint
+  # blockers exist, which it re-reports as still blocking (see skip()).
+  # ──────────────────────────────────────────────────────────────────────
+  style_lint:
+    needs: [gate, classify]
+    if: needs.classify.outputs.has_adoc == 'true' || needs.classify.outputs.recheck_lint == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      id-token: write   # OIDC role for the App credential (plugin checkout)
+    timeout-minutes: 15
+    env:
+      VALE_VERSION: 3.22.0
+      ASCIIDOCTOR_VERSION: 2.0.26
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/pull/${{ inputs.pr_number }}/head
+          persist-credentials: false
+
+      # prior-blockers.json (incremental only): a lint that cannot run this
+      # time re-reports its earlier blockers instead of clearing them.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: review-scope
+          path: ${{ runner.temp }}/review-scope
+
+      # Same read-only App token and pin as the plugin checkout in claude-skill,
+      # so the lint and the skills that consume its output version together.
+      # MIRROR (classify's config checkout, and aggregate): the App
+      # credential comes from Secrets Manager and falls back to docs_app_id /
+      # docs_app_private_key, also when the Secrets Manager mint fails. The
+      # scrub and the unset in each later run step are explained there.
+      - name: Assume the OIDC role for the App credential
+        id: app_aws
+        if: github.repository != 'redpanda-data/docs-team-standards'
+        continue-on-error: true
+        uses: aws-actions/configure-aws-credentials@v6
+        with:
+          aws-region: ${{ inputs.aws_region }}
+          retry-max-attempts: 3
+          role-to-assume: arn:aws:iam::${{ secrets.aws_cred_account_id }}:role/${{ inputs.aws_role_name_prefix }}${{ github.event.repository.name }}
+
+      - name: Fetch the App credential
+        id: app_secret
+        if: steps.app_aws.outcome == 'success'
+        continue-on-error: true
+        uses: aws-actions/aws-secretsmanager-get-secrets@v3
+        with:
+          secret-ids: |
+            DOCSAPP,sdlc/prod/github/docs_automation_app
+          parse-json-secrets: true
+
+      - name: Mint a read-only token for the plugin checkout (Secrets Manager)
+        id: standards_token_sm
+        if: env.DOCSAPP_DOCS_APP_ID != '' && env.DOCSAPP_DOCS_APP_PRIVATE_KEY != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ env.DOCSAPP_DOCS_APP_ID }}
+          private-key: ${{ env.DOCSAPP_DOCS_APP_PRIVATE_KEY }}
+          owner: redpanda-data
+          repositories: docs-team-standards
+          permission-contents: read
+
+      - name: Mint a read-only token for the plugin checkout
+        id: standards_token
+        if: steps.standards_token_sm.outputs.token == '' && inputs.docs_app_id != ''
+        continue-on-error: true
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.docs_app_id }}
+          private-key: ${{ secrets.docs_app_private_key }}
+          owner: redpanda-data
+          repositories: docs-team-standards
+          permission-contents: read
+
+      - name: Scrub the App credential
+        if: always()
+        env:
+          ASSUMED: ${{ steps.app_aws.outcome }}
+        run: |
+          for v in $(compgen -e | grep -E '^DOCSAPP(_|$)' || true); do
+            echo "$v=" >> "$GITHUB_ENV"
+          done
+          if [[ "$ASSUMED" != "skipped" ]]; then
+            for v in AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN; do
+              echo "$v=" >> "$GITHUB_ENV"
+            done
+          fi
+
+      - uses: actions/checkout@v4
+        id: standards
+        continue-on-error: true
+        with:
+          repository: redpanda-data/docs-team-standards
+          ref: ${{ inputs.plugin_ref }}
+          path: .standards
+          token: ${{ steps.standards_token_sm.outputs.token || steps.standards_token.outputs.token || github.token }}
+          persist-credentials: false
+
+      - uses: ruby/setup-ruby@v1
+        continue-on-error: true
+        with:
+          ruby-version: '3.3'
+
+      - name: Install Vale and Asciidoctor
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
+          tarball="vale_${VALE_VERSION}_Linux_64-bit.tar.gz"
+          base="https://github.com/vale-cli/vale/releases/download/v${VALE_VERSION}"
+          cd "$RUNNER_TEMP"
+          curl -fsSLO "$base/$tarball"
+          curl -fsSL "$base/vale_${VALE_VERSION}_checksums.txt" | grep " $tarball\$" | sha256sum -c -
+          mkdir -p bin && tar -xzf "$tarball" -C bin vale
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+          gem install --no-document asciidoctor -v "$ASCIIDOCTOR_VERSION"
+
+      # The diff comes from the files API, not `gh pr diff`: the checkout is
+      # shallow (no merge base to diff against locally), and the diff
+      # endpoint refuses PRs over 300 files (HTTP 406; see classify). Each
+      # changed .adoc file's patch becomes one entry of a unified diff for
+      # --diff-file. The API omits the patch of a very large file diff;
+      # those files are named in not_run. It also omits it for a pure
+      # rename (changes 0), which has no lines to lint. Written to a temp name and moved
+      # only on success, so a failed call leaves no list that reads as
+      # "nothing changed". Its own step, so the token isn't in the
+      # environment that parses the PR's pages.
+      - name: Fetch the PR's changed .adoc files and their diff
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr_number }}
+          R: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
+          OUT="$RUNNER_TEMP/style-lint"; mkdir -p "$OUT"
+          gh api --paginate "repos/$R/pulls/$PR/files" \
+            --jq '.[] | select(.filename | endswith(".adoc")) | select(.status != "removed")' \
+            > "$OUT/files.jsonl.tmp"
+          jq -r 'select(.patch != null) | "diff --git a/\(.previous_filename // .filename) b/\(.filename)\n"
+                 + (if .status == "added" then "--- /dev/null" else "--- a/\(.previous_filename // .filename)" end)
+                 + "\n+++ b/\(.filename)\n\(.patch)"' "$OUT/files.jsonl.tmp" > "$OUT/pr.diff"
+          jq -r 'select(.patch != null) | .filename' "$OUT/files.jsonl.tmp" > "$OUT/changed.txt"
+          jq -r 'select(.patch == null and .changes > 0) | .filename' "$OUT/files.jsonl.tmp" > "$OUT/no-patch.txt"
+          mv "$OUT/files.jsonl.tmp" "$OUT/files.jsonl"
+
+      - name: Run the style lint on the lines this PR changed
+        env:
+          STANDARDS_OUTCOME: ${{ steps.standards.outcome }}
+          MODE: ${{ needs.gate.outputs.mode }}
+        run: |
+          # +e: Actions runs this with `bash -e`, and the lint exits 1 when
+          # it has findings. Its exit code is read below.
+          set +e -uo pipefail
+          unset ACTIONS_ID_TOKEN_REQUEST_URL ACTIONS_ID_TOKEN_REQUEST_TOKEN   # see the App-credential block
+          OUT="$RUNNER_TEMP/style-lint"; mkdir -p "$OUT"
+          PRIOR="$RUNNER_TEMP/review-scope/prior-blockers.json"
+          # One way out for every "could not lint" case: the reason in
+          # not_run, so the report lists it under "Did not run", and at the
+          # top of findings.txt for the prose review to read. Earlier lint
+          # blockers are re-reported (still blocking): the aggregate clears a
+          # check's earlier blockers whenever the check produced a verdict.
+          skip() {
+            if [[ -f "$PRIOR" ]] && jq -e 'type == "array"' "$PRIOR" > /dev/null 2>&1; then
+              jq --arg n "$1" '[.[] | select(type == "object" and .artifact == "style-lint") | .text] as $b
+                | {verdict: (if ($b | length) > 0 then "fail" else "pass" end),
+                   blocking: $b, check_blocking: $b, suggestions: [], not_run: [$n]}' "$PRIOR" > "$OUT/verdict.json"
+            else
+              jq -n --arg n "$1" '{verdict:"pass", blocking:[], suggestions:[], not_run:[$n]}' > "$OUT/verdict.json"
+            fi
+            printf '# style lint did not run: %s\n' "$1" > "$OUT/findings.txt"
+            echo "style-lint: skipped ($1)"
+            exit 0
+          }
+          [[ -d .standards && "$STANDARDS_OUTCOME" == "success" ]] \
+            || skip "the docs-team-standards plugin could not be checked out at plugin_ref (token or network)"
+          [[ -f .standards/scripts/style-lint.sh ]] \
+            || skip "the pinned docs-team-standards (plugin_ref) predates the style lint"
+          [[ -f "$OUT/files.jsonl" ]] || skip "the PR's changed files could not be fetched"
+          NOPATCH=$(jq -Rsc 'split("\n") | map(select(length > 0))' "$OUT/no-patch.txt")
+          FILES=()
+          while IFS= read -r f; do FILES+=("$f"); done < "$OUT/changed.txt"
+          if [[ ${#FILES[@]} -eq 0 ]]; then
+            jq -n --argjson np "$NOPATCH" '{verdict:"pass", blocking:[], suggestions:[],
+              not_run: ($np | map("Style lint: \(.) not linted (its diff is too large for the GitHub API to return)"))}' > "$OUT/verdict.json"
+            printf '# style lint ran: no changed .adoc lines to lint\n' > "$OUT/findings.txt"
+            exit 0
+          fi
+          bash .standards/scripts/style-lint.sh --format json --diff-file "$OUT/pr.diff" "${FILES[@]}" \
+            > "$OUT/result.json" 2> "$OUT/stderr.txt"
+          rc=$?
+          if [[ $rc -eq 2 ]] || ! jq -e 'type == "array"' "$OUT/result.json" > /dev/null 2>&1; then
+            skip "$(tr '\n' ' ' < "$OUT/stderr.txt" | head -c 300)"
+          fi
+          n=$(jq 'length' "$OUT/result.json")
+          { printf '# style lint ran: %s finding(s) on lines this PR changed\n' "$n"
+            jq -r '.[] | "\(.file):\(.line):\(.col) \(.severity) \(.rule) \(.message)"' "$OUT/result.json"
+          } > "$OUT/findings.txt"
+          # Suggestions on an incremental re-review come from the delta only:
+          # the prose review covers only the changes since the last review,
+          # and a suggestion the writer already saw should not be listed
+          # again. Blockers still come from the whole-PR run above. If the
+          # delta cannot be linted, the whole-PR findings are listed instead.
+          cp "$OUT/result.json" "$OUT/suggest.json"
+          DELTA="$RUNNER_TEMP/review-scope/delta.patch"
+          if [[ "$MODE" == "incremental" && -f "$DELTA" ]]; then
+            DFILES=()
+            for f in "${FILES[@]}"; do
+              grep -qxF "+++ b/$f" "$DELTA" && DFILES+=("$f")
+            done
+            if [[ ${#DFILES[@]} -eq 0 ]]; then
+              echo '[]' > "$OUT/suggest.json"
+            else
+              bash .standards/scripts/style-lint.sh --format json --diff-file "$DELTA" "${DFILES[@]}" \
+                > "$OUT/delta.json" 2>> "$OUT/stderr.txt"
+              drc=$?
+              if [[ $drc -ne 2 ]] && jq -e 'type == "array"' "$OUT/delta.json" > /dev/null 2>&1; then
+                cp "$OUT/delta.json" "$OUT/suggest.json"
+              fi
+            fi
+          fi
+          # A broken xref target or a missing image blocks: it breaks the
+          # page. Every other finding is a suggestion, errors first;
+          # suggestion-level hits stay in findings.txt for the prose review
+          # only. Each list is capped at 50 so a PR with many new pages
+          # cannot crowd the rest of the report out of the comment; the full
+          # list is in the artifact.
+          jq --argjson np "$NOPATCH" --slurpfile sg "$OUT/suggest.json" '
+            def fmt: "\(.file):\(.line) \(.message) (`\(.rule)`)";
+            def cap: if length > 50 then .[0:50] + ["... and \(length - 50) more: see findings.txt in the style-lint artifact"] else . end;
+            def breaks: .severity == "error" and (.rule == "Redpanda.XrefTarget" or .rule == "Redpanda.ImageTarget");
+            ([.[] | select(breaks) | fmt]) as $all_blockers
+            | ($all_blockers | cap) as $b
+            | {verdict: (if ($all_blockers | length) > 0 then "fail" else "pass" end),
+               blocking: $b, check_blocking: $b,
+               suggestions: ([($sg[0][] | select(.severity == "error" and (breaks | not))), ($sg[0][] | select(.severity == "warning")) | fmt] | cap),
+               not_run: ($np | map("Style lint: \(.) not linted (its diff is too large for the GitHub API to return)"))}' \
+            "$OUT/result.json" > "$OUT/verdict.json"
+          jq -r '"style-lint: \(.verdict), \(.blocking | length) blocker(s), \(.suggestions | length) suggestion(s)"' "$OUT/verdict.json"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: style-lint
+          path: |
+            ${{ runner.temp }}/style-lint/verdict.json
+            ${{ runner.temp }}/style-lint/findings.txt
+          if-no-files-found: ignore
+
+  # ──────────────────────────────────────────────────────────────────────
   # §4 — /docs-team-standards:pr-review over the .adoc changes.
   # ──────────────────────────────────────────────────────────────────────
   adoc_review:
-    needs: [gate, classify, metadata_check]
-    # !cancelled(), not the implicit success(): a failed metadata_check must
-    # not skip the review. The step that adds its result reports it as a
-    # check that did not run.
+    needs: [gate, classify, metadata_check, style_lint]
+    # !cancelled(), not the implicit success(): a failed or skipped
+    # metadata_check or style_lint must not skip the review. The step that
+    # adds the metadata result reports it as a check that did not run, and
+    # the prose review checks the lint's rules by hand if it has no output.
     if: >-
       !cancelled() && needs.classify.result == 'success' &&
       (needs.classify.outputs.has_adoc == 'true' || needs.classify.outputs.recheck_adoc == 'true')
@@ -1057,6 +1329,13 @@ jobs:
         with:
           name: review-scope
           path: ${{ runner.temp }}/review-scope
+      # The style lint's output (style_lint). continue-on-error: with no
+      # artifact the prose review checks the lint's rules by hand.
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: style-lint
+          path: ${{ runner.temp }}/style-lint
       - uses: redpanda-data/docs-extensions-and-macros/.github/actions/claude-skill@bde80b7067ee1f2294166d237d3d63df33fabb79 # pinned: #587's merge SHA
         id: claude
         with:
@@ -1094,7 +1373,19 @@ jobs:
             rules that apply only to this repo: apply them alongside the
             plugin's skills, and where a repo-local rule is more specific
             than a plugin rule, the repo-local rule wins. If Jira is
-            unreachable, note that in the findings instead of failing. Write human-readable
+            unreachable, note that in the findings instead of failing.
+            The pipeline already ran the style lint on the lines this PR
+            changed: read ${{ runner.temp }}/style-lint/findings.txt. Its first
+            line says whether it ran. If it ran, use it as the caller-provided
+            lint output the review skill describes and do not run
+            style-lint.sh yourself. The pipeline reports those findings in its
+            own row (a broken xref target or a missing image as a
+            merge-blocker, everything else as a suggestion), so do not repeat
+            them in your findings or verdict. If the file is missing or says
+            the lint did not run, check the lint's rules by hand as the review
+            skill says: report a broken xref target or a missing image as
+            blocking, and list every other lint-rule violation under
+            suggestions. Write human-readable
             findings to review-output/findings.md and a machine verdict to
             review-output/verdict.json with the exact schema
             {"verdict":"pass"|"fail","blocking":["..."],"suggestions":["..."]}
@@ -1961,7 +2252,7 @@ jobs:
   # final informational status.
   # ──────────────────────────────────────────────────────────────────────
   aggregate:
-    needs: [gate, classify, adoc_review, json_validation_local, json_validation, code_review, best_fit_review, screenshot_gate, ticket_delta]
+    needs: [gate, classify, style_lint, adoc_review, json_validation_local, json_validation, code_review, best_fit_review, screenshot_gate, ticket_delta]
     if: always() && needs.gate.outputs.run_review == 'true' && needs.gate.outputs.mode != 'approve_only'
     runs-on: ubuntu-latest
     # 25, not 15: preview-links.sh now waits up to 10 minutes for the
@@ -2186,6 +2477,7 @@ jobs:
           CONFIG_FILE: .standards/.github/docs-review-config.json
           TICKET: ${{ needs.classify.outputs.ticket }}
           RESULT_CLASSIFY: ${{ needs.classify.result }}
+          RESULT_LINT: ${{ needs.style_lint.result }}
           RESULT_ADOC: ${{ needs.adoc_review.result }}
           # Exactly one JSON job runs (docs-team-standards: _local).
           RESULT_JSON: ${{ needs.json_validation.result != 'skipped' && needs.json_validation.result || needs.json_validation_local.result }}
