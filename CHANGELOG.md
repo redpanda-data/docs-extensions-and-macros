@@ -1,5 +1,24 @@
 # Changelog
 
+## [5.78.0](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.77.1...v5.78.0) (2026-12-29)
+
+
+### Features
+
+* **doc-strings-review:** send the trusted docs MCP client key ([#479](https://github.com/redpanda-data/docs-extensions-and-macros/issues/479)) ([328486e](https://github.com/redpanda-data/docs-extensions-and-macros/commit/328486e37ee776ba84186ff2832d96b825b9dfa8))
+
+
+### Bug fixes
+
+* **rpk-docs:** keep * and __ literal in code spans and notes out of summaries ([#618](https://github.com/redpanda-data/docs-extensions-and-macros/issues/618)) ([9c7dd3f](https://github.com/redpanda-data/docs-extensions-and-macros/commit/9c7dd3f33ad216ac50527b4b3618ab5bda60ac63))
+
+
+### Reusable workflows and CI
+
+* **doc-strings-review:** pin the writing standard fetch to a commit SHA ([#526](https://github.com/redpanda-data/docs-extensions-and-macros/issues/526)) ([e746933](https://github.com/redpanda-data/docs-extensions-and-macros/commit/e74693381de5864bf5d4b0fd1d8372c649b76a52))
+* **doc-strings-review:** skip the docs MCP config step on draft PRs ([#617](https://github.com/redpanda-data/docs-extensions-and-macros/issues/617)) ([b8e9ce9](https://github.com/redpanda-data/docs-extensions-and-macros/commit/b8e9ce93961a440bf24977b164bd5f4a5d075a80))
+* skip Netlify builds of main ([#611](https://github.com/redpanda-data/docs-extensions-and-macros/issues/611)) ([e242ed4](https://github.com/redpanda-data/docs-extensions-and-macros/commit/e242ed43842eb7d93c18b7a85be0f700e57ab42f))
+
 ## [5.77.1](https://github.com/redpanda-data/docs-extensions-and-macros/compare/v5.77.0...v5.77.1) (2026-12-23)
 
 
