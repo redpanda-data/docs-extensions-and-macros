@@ -1755,6 +1755,10 @@ function wrapWholeEnumerations(text, isIdentifierCode) {
   return lines.join('\n')
 }
 
+// AsciiDoc inline markup that a code span does not protect: * (bold) and
+// __ (italics).
+const INLINE_MARKUP_IN_CODE = /\*|__/
+
 /**
  * Format description by adding backticks around flags and code
  * @param {string} desc - Description text
@@ -2036,6 +2040,12 @@ function formatDescription(desc, customTransformations = null, options = {}) {
     // 'FAILED_OVER' or 'ACTIVE' (rpk shadow failover). Uppercase only, so
     // quoted prose words keep their quotes.
     .replace(/(?<![\w'`])'([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)*)'(?![\w'`])/g, (match, name) => name.length > 1 ? `\`${name}\`` : match)
+    // A single-quoted literal that holds AsciiDoc markup is code: the
+    // wildcard '*' (two in one paragraph render the text between them in
+    // bold, rpk security acl) and names such as '__key_schema_id' (two in
+    // one paragraph lose their underscores to italics, rpk topic consume).
+    // The passthrough pass at the end keeps the markup literal.
+    .replace(/(?<![\w'`])'([^\s'`]*(?:\*|__)[^\s'`]*)'(?![\w'`])/g, '`$1`')
     // Drop a dangling example lead-in with nothing after it (upstream help
     // strings sometimes end mid-example, which would render as "for example,.")
     .replace(/[,;]?\s*\be\.g\.[\s,]*$/i, '')
@@ -2346,6 +2356,16 @@ function formatDescription(desc, customTransformations = null, options = {}) {
     /^\|(.*?) \|(?=\S)/gm,
     (row, value) => `|${value.replace(/`(?!\+)([^`]+)`/g, '$1')} |`
   ))
+
+  // A code span still gets AsciiDoc's inline formatting, so * and __ inside
+  // one pair up with the next one in the paragraph: the text between them
+  // renders in bold or italics and the characters are dropped. Write such a
+  // span as a literal passthrough (`+...+`). A span that holds + (it would
+  // end the passthrough early), an escaped or attribute brace (a
+  // passthrough would print the backslash and leave {vbar} unresolved), or
+  // that is a passthrough already, stays as it is.
+  result = result.replace(/(?<!`)`([^`\n]+)`(?!`)/g, (match, code) =>
+    INLINE_MARKUP_IN_CODE.test(code) && !/[+{\\]/.test(code) ? `\`+${code}+\`` : match)
 
   // Remove trailing period after backticked commands on their own line
   // e.g., "`rpk cluster status`." → "`rpk cluster status`"
@@ -2858,6 +2878,11 @@ function capToTwoSentences(desc) {
   // point formatDescription has moved "  - x" to "* x" at column 0, and an
   // unindented "1. Rejects all writes" list never had an indent.
   cleaned = cleaned.replace(/:[ \t]*\n+[ \t]*(?:-|\*{1,5}|\.{1,5}|\d+[.)])[ \t]+[\s\S]*$/, ':')
+
+  // An admonition paragraph (NOTE: ..., which override rules write from
+  // "Note:") is an aside, and its label would print as the word "NOTE:" in
+  // a table cell or the description attribute. Leave it out.
+  cleaned = cleaned.replace(/(^|\n)(?:NOTE|TIP|IMPORTANT|WARNING|CAUTION):[ \t]+\S[^\n]*(?:\n(?![ \t]*\n)[^\n]*)*/g, '$1')
 
   // A paragraph break is a sentence boundary even when the paragraph has no
   // terminal punctuation (cobra short descriptions often lack one: "Generate
