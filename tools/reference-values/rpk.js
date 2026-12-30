@@ -1280,7 +1280,7 @@ function owningCommand (claim, { index, sightings, registry }) {
   const sectionStart = claim.sectionStart
   for (const s of candidates) {
     if (sectionStart !== undefined && s.line < sectionStart) break
-    if (rpkValues.flagOn(s.node, name)) return { names: s.names, node: s.node, nodes: s.nodes, from: s.line === index ? 'same-line' : 'section' }
+    if (rpkValues.flagOn(s.node, name)) return { names: s.names, node: s.node, nodes: s.nodes, from: s.line === index ? 'same-line' : 'section', line: s.line + 1 }
   }
   if (rpkValues.flagOn({ flags: tree.global_flags || [] }, name)) return { names: [], node: tree, nodes: [], from: 'global' }
   return undefined
@@ -1312,6 +1312,9 @@ function classifyClaim (claim, { index, line, sightings, registry, allFlags, his
   const command = cmd(owner.names)
   base.command = command
   base.commandFrom = owner.from
+  // The line of a command named elsewhere in the section: the finding
+  // depends on that line as well as its own.
+  if (owner.from === 'section') base.commandLine = owner.line
   const globalOnly = !owner.names.length
   const result = rpkValues.resolveRpkValue({ registry, command: globalOnly ? undefined : command, flag: name, field: 'default' })
   // The bracket form, with the field it compared, so the written call

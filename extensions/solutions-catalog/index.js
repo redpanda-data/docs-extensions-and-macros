@@ -289,7 +289,7 @@ async function checkReleases (records, logger, octokitClient) {
  * @param {Array<string>} [options.errors] - collects the published zero-rules error
  * @param {string} [options.siteUrl] - the playbook's site URL, for the download commands and links; the generator's default when empty
  */
-function buildCompanion (record, sources, logger, { titleOf, errors, siteUrl } = {}) {
+function buildCompanion (record, sources, logger, { titleOf, urlOf, errors, siteUrl } = {}) {
   const overview = record.overview
   if (!sources || !overview || !overview.out || !overview.out.path) return null
   let result
@@ -297,7 +297,7 @@ function buildCompanion (record, sources, logger, { titleOf, errors, siteUrl } =
     // include::partial$ lines resolve against this module's captured partials.
     const resolveInclude = companion.partialResolver(sources.partials || {}, { module: record.module || record.id })
     const download = { gated: record.download === 'authenticated' && record.status !== 'draft', version: record.version, verified: Boolean(record.verified) }
-    result = companion.generateAgentCompanion({ slug: record.id, pages: sources.pages, verifyScript: sources.verifyScript, siteUrl, titleOf, resolveInclude, download })
+    result = companion.generateAgentCompanion({ slug: record.id, pages: sources.pages, verifyScript: sources.verifyScript, siteUrl, titleOf, urlOf, resolveInclude, download })
   } catch (err) {
     logger.warn(`solutions-catalog: ${record.id}: agent companion not generated: ${err.message}`)
     return null
@@ -327,6 +327,19 @@ function makeTitleOf (contentCatalog, record) {
       const page = contentCatalog.resolveResource(resourceId, { component: collect.COMPONENT, version: record.componentVersion, module: record.module }, 'page', ['page'])
       const title = page && page.asciidoc && collect.plainTitle(page.asciidoc.doctitle)
       return title || undefined
+    } catch {
+      return undefined
+    }
+  }
+}
+
+/** Published site-relative path of the page a resource ID names, resolved the same way. */
+function makeUrlOf (contentCatalog, record) {
+  return (resourceId) => {
+    if (typeof contentCatalog.resolveResource !== 'function') return undefined
+    try {
+      const page = contentCatalog.resolveResource(resourceId, { component: collect.COMPONENT, version: record.componentVersion, module: record.module }, 'page', ['page'])
+      return (page && page.pub && page.pub.url) || undefined
     } catch {
       return undefined
     }
@@ -507,6 +520,12 @@ module.exports.register = function ({ config = {} }) {
         const page = resolveDoc(collect.stripVersion(ref))
         if (!page) continue
         const key = collect.pageKey(page)
+        // unpublish-pages removes `out` and keeps the URL: linking it would
+        // publish a dead link.
+        if (!page.out) {
+          logger.warn(`solutions-catalog: ${record.id}: page-solution-related-docs lists ${key} but the page is unpublished; the link is dropped`)
+          continue
+        }
         if (rejectedPairs.has(`${record.id} ${key}`)) {
           logger.warn(`solutions-catalog: ${record.id}: page-solution-related-docs lists ${key} but relationships.yml rejects the pair; the rejection wins and the link is dropped`)
           continue
@@ -562,7 +581,7 @@ module.exports.register = function ({ config = {} }) {
 
     // Category coverage report: which of each solution's categories reach doc
     // pages, and how many eligible pages carry no categories at all.
-    const coverage = relationships.computeCoverage({ docs: graphInput, solutions: active, categoryMap, taxonomy })
+    const coverage = relationships.computeCoverage({ docs, solutions: active, categoryMap, taxonomy })
     for (const [slug, entry] of Object.entries(coverage.solutions)) {
       logger.info(relationships.formatCoverageLine(slug, entry))
       // A category no eligible page carries is one the solution can never be
@@ -580,6 +599,7 @@ module.exports.register = function ({ config = {} }) {
     for (const record of active) {
       const built = buildCompanion(record, state.companionSources.get(record.module), logger, {
         titleOf: makeTitleOf(contentCatalog, record),
+        urlOf: makeUrlOf(contentCatalog, record),
         errors: companionErrors,
         siteUrl: playbook && playbook.site && playbook.site.url,
       })

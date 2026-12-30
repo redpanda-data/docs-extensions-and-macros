@@ -277,12 +277,15 @@ function verificationWarnings (record, { taxonomy } = {}) {
   const v = record.verified || {}
   const runAt = v.runAt
   if (runAt === undefined) warnings.push(`${VERIFICATION_FILE} has no run_at`)
+  // A non-string run_at is reported by type: interpolating arbitrary JSON can throw.
+  else if (typeof runAt !== 'string') warnings.push(`${VERIFICATION_FILE} run_at must be an ISO 8601 timestamp string`)
   else if (!isIsoTimestamp(runAt)) warnings.push(`${VERIFICATION_FILE} run_at "${runAt}" is not an ISO 8601 timestamp`)
   else {
     // Day granularity: page-git-modified-date carries no time, so a commit
-    // on the same day as the run cannot be ordered against it.
+    // on the same day as the run cannot be ordered against it. That date is
+    // a UTC day, so the run is compared as its UTC day too.
     const modified = contentModifiedDate(record)
-    if (modified && String(runAt).slice(0, 10) < String(modified).slice(0, 10)) {
+    if (modified && new Date(runAt.trim()).toISOString().slice(0, 10) < String(modified).slice(0, 10)) {
       warnings.push(`${VERIFICATION_FILE} run_at ${runAt} is older than the solution's pages (last modified ${modified}); rerun the verification so the evidence matches what readers see`)
     }
   }
@@ -523,6 +526,11 @@ function validateSolution (record, { categoryMap, facetVocab, taxonomy, resolveD
   }
   for (const stepId of present) {
     if (!listed.has(stepId)) err(`pages/${stepId}.adoc exists but is not listed in page-solution-steps`)
+  }
+  // unpublish-pages removes `out` and keeps the URL, so an unpublished step
+  // would stay in the step list and the prev/next navigation as a dead link.
+  for (const step of record.steps) {
+    if (listed.has(step.id) && step.page && step.page.pub && !step.page.out) err(`pages/${step.id}.adoc is listed in page-solution-steps but is unpublished; remove :page-unpublish: or the step`)
   }
 
   // Related docs: warn when absent, fatal when malformed or unresolved
