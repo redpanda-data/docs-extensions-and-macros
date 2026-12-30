@@ -9,6 +9,7 @@ describe('algolia-indexer stale records', () => {
     ['an old API page indexed as a doc', { type: 'Doc', objectID: '/api/pandaproxy-rest/' }],
     ['a lab', { type: 'Lab', objectID: '/labs/docker-compose/single-broker/' }],
     ['an interactive lab', { type: 'Lab', interactive: true, objectID: 'https://play.instruqt.com/redpanda/invite/abc' }],
+    ['a solution', { type: 'Solution', objectID: '/solutions/cdc-to-lakehouse/' }],
     ['a record with no type', { objectID: '/old/' }],
   ])('deletes %s that the build no longer produces', (_name, record) => {
     expect(isStaleRecord(record)).toBe(true)
