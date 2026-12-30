@@ -2,6 +2,8 @@
 :page-layout: solution-step
 :description: Start Redpanda and the demo services with Docker Compose.
 :page-solution-step-duration: 5
+:page-solution-rule: Every service the demo needs starts from one Compose file.
+:page-solution-adapt: Find where the repository defines its local services and how they start.
 
 == What you do
 

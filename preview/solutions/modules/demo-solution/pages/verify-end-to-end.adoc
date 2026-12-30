@@ -2,6 +2,8 @@
 :page-layout: solution-step
 :description: Run the producer and confirm the leaderboard updates.
 :page-solution-step-duration: 10
+:page-solution-rule: The leaderboard changes only when the producer sends events.
+:page-solution-adapt: Find the command that produces test events and the output that shows they arrived.
 
 == What you do
 
