@@ -132,18 +132,40 @@ inputs:
       us.anthropic.claude-fable-5 and
       us.anthropic.claude-haiku-4-5-20251001-v1:0 (the helper model set in
       ANTHROPIC_DEFAULT_HAIKU_MODEL below) work; global.* and bare
-      anthropic.* ids are rejected. An id that
-      is not on the allowlist returns 400 and the review silently never
+      anthropic.* ids are rejected. An id that is not on the allowlist
+      returns 403 (model_not_allowed) and the review silently never
       appears, so confirm the allowlist before changing this.
     required: false
     default: 'us.anthropic.claude-opus-5'
   cli_version:
     description: >
-      Claude Code CLI version to install. 2.1.258 is the version the
-      headless verification passed against (2026-09-02); bump only after
-      re-running that verification.
+      Claude Code CLI version to install. 2.1.303 since 2026-12-08, for the
+      ADP trace export (adp_traces): 2.1.263 and earlier send no
+      conversation id, and ADP drops their spans (docs#2240, where
+      Doc Detective's transcripts were checked on 2.1.303). The allowlist
+      behavior this file describes was verified on 2.1.258; re-run that
+      verification (DOCS_REVIEW_ROLLOUT.md, "Verification before wide
+      rollout") before bumping again.
     required: false
-    default: '2.1.258'
+    default: '2.1.303'
+  adp_traces:
+    description: >
+      "true" exports Claude Code's OpenTelemetry trace spans to Agentic Data
+      Plane, so each review pass shows up in the docs-pr-review agent's
+      Transcripts tab: one turn per pass with its tool calls and timings,
+      and no model steps (Claude Code's model-request spans carry no
+      gen_ai.operation.name). Spend, tokens and requests come from the
+      gateway, so the cost page works either way. No prompt, tool input or
+      tool output is exported: OTEL_LOG_USER_PROMPTS, OTEL_LOG_TOOL_DETAILS
+      and OTEL_LOG_TOOL_CONTENT are unset. Exporter failures are silent and
+      never fail the review. The same setup as docs'
+      tests/doc-detective/adp-otel-env.sh.
+    required: false
+    default: 'true'
+  adp_otlp_traces_endpoint:
+    description: ADP's OTLP/HTTP traces endpoint, on the same cluster as adp_gateway_base_url
+    required: false
+    default: 'https://otlp.d6kjl4h19241bg3ek3h0.clusters.rdpa.co/v1/traces'
   timeout_minutes:
     description: >
       TOTAL wall-clock budget for the claude invocation across both attempts
@@ -164,6 +186,19 @@ inputs:
       never print it to the job log.
     required: false
     default: 'false'
+  max_turns:
+    description: >
+      Most turns one attempt may take (claude --max-turns). 65, down from
+      100 on 2026-12-07: ADP's cost analysis of 545 runs (Nov 19 to 26)
+      found the passes that ran 80 to 100 turns cost $7 to $11 each, and a
+      review that needs that many is usually retrying refused tools. Not
+      50: in a sample of 93 passes from 71 successful runs (Nov 16 to 26),
+      7 ran 52 to 61 turns and none ran more. An attempt that hits the
+      limit stops without a verdict, which the aggregate reports as
+      unavailable, never as a pass, and it is not retried: a second
+      attempt would spend the same turns again.
+    required: false
+    default: '65'
 
 outputs:
   claude_failed:
@@ -871,6 +906,10 @@ runs:
         PROMPT: ${{ inputs.prompt }}
         OUTPUT_DIR: ${{ inputs.output_dir }}
         TIMEOUT_MIN: ${{ inputs.timeout_minutes }}
+        MAX_TURNS: ${{ inputs.max_turns }}
+        ADP_TRACES: ${{ inputs.adp_traces }}
+        ADP_OTLP_TRACES_ENDPOINT: ${{ inputs.adp_otlp_traces_endpoint }}
+        TRACE_TASK: ${{ github.job }}
         TRACE: ${{ inputs.trace }}
       run: |
         set -u
@@ -915,6 +954,10 @@ runs:
         # belt and braces, not a fix for an observed failure.)
         if [[ "$OUTPUT_DIR" == /* || "$OUTPUT_DIR" == *..* ]]; then
           echo "::error::output_dir must be a relative path inside the workspace (got '$OUTPUT_DIR')"
+          exit 1
+        fi
+        if [[ ! "${MAX_TURNS:-}" =~ ^[1-9][0-9]*$ ]]; then
+          echo "::error::max_turns must be a positive whole number (got '${MAX_TURNS:-}')"
           exit 1
         fi
         ALLOWED="Read,Grep,Glob,Edit(${OUTPUT_DIR%/}/**),Skill,Agent,Task"
@@ -962,6 +1005,30 @@ runs:
         }
         give_up() { if (( $1 == 200 )); then no_verdict; else soft_fail; fi; }
 
+        # ADP trace export (adp_traces), set inside a subshell so it reaches
+        # the claude process alone: never the job env, and never anyone's
+        # argv, because the header carries the bearer, which claude already
+        # holds as AWS_BEARER_TOKEN_BEDROCK. Traces need the
+        # enhanced-telemetry beta flag; metrics and logs stay off. The three
+        # content flags are unset rather than trusted to be absent. Spans are
+        # flushed when claude exits, including on SIGTERM from `timeout`.
+        # The span attributes name the run, the repo and the pass (the job
+        # id, such as adoc_review). The run id leads to the PR.
+        traced() {
+          (
+            if [[ "${ADP_TRACES:-}" == "true" && -n "${ADP_OTLP_TRACES_ENDPOINT:-}" ]]; then
+              unset OTEL_LOG_USER_PROMPTS OTEL_LOG_TOOL_DETAILS OTEL_LOG_TOOL_CONTENT
+              export CLAUDE_CODE_ENABLE_TELEMETRY=1 CLAUDE_CODE_ENHANCED_TELEMETRY_BETA=1
+              export OTEL_TRACES_EXPORTER=otlp OTEL_METRICS_EXPORTER=none OTEL_LOGS_EXPORTER=none
+              export OTEL_EXPORTER_OTLP_TRACES_PROTOCOL=http/protobuf
+              export OTEL_EXPORTER_OTLP_TRACES_ENDPOINT="$ADP_OTLP_TRACES_ENDPOINT"
+              export "OTEL_EXPORTER_OTLP_TRACES_HEADERS=Authorization=Bearer ${AWS_BEARER_TOKEN_BEDROCK}"
+              export "OTEL_RESOURCE_ATTRIBUTES=cicd.pipeline.run.id=${GITHUB_RUN_ID:-},vcs.repository.name=${GITHUB_REPOSITORY:-},cicd.pipeline.task.name=${TRACE_TASK:-review}"
+            fi
+            exec "$@"
+          )
+        }
+
         run_claude() {
           clear_output
           local budget; budget=$(remaining)
@@ -971,20 +1038,20 @@ runs:
             # result event is the same object --output-format json prints,
             # so claude-run.json keeps its shape for everything that reads it.
             local rc=0
-            timeout "${budget}s" claude -p "$PROMPT" \
+            traced timeout "${budget}s" claude -p "$PROMPT" \
               --plugin-dir "$PWD/.docs-team-standards-plugin" \
               --output-format stream-json --verbose \
               --allowedTools "$ALLOWED" \
-              --max-turns 100 > "$OUTPUT_DIR/claude-trace.jsonl" || rc=$?
+              --max-turns "$MAX_TURNS" > "$OUTPUT_DIR/claude-trace.jsonl" || rc=$?
             jq -c 'select(.type == "result")' "$OUTPUT_DIR/claude-trace.jsonl" 2>/dev/null \
               | tail -n 1 > "$OUTPUT_DIR/claude-run.json" || true
             return "$rc"
           fi
-          timeout "${budget}s" claude -p "$PROMPT" \
+          traced timeout "${budget}s" claude -p "$PROMPT" \
             --plugin-dir "$PWD/.docs-team-standards-plugin" \
             --output-format json \
             --allowedTools "$ALLOWED" \
-            --max-turns 100 > "$OUTPUT_DIR/claude-run.json"
+            --max-turns "$MAX_TURNS" > "$OUTPUT_DIR/claude-run.json"
         }
 
         # Logs how the last attempt ended, from the CLI's own record. Only
@@ -1018,7 +1085,13 @@ runs:
           else
             why="failed (exit $rc)"
           fi
-          if (( $(remaining) >= MIN_RETRY_SECS )); then
+          # An attempt that hit --max-turns (exit 1, subtype error_max_turns)
+          # is not retried: the retry starts from scratch, so it would spend
+          # the same turns again and most likely end the same way.
+          if (( rc != 200 )) && [[ "$(jq -r '.subtype // empty' "$OUTPUT_DIR/claude-run.json" 2>/dev/null)" == "error_max_turns" ]]; then
+            echo "::warning::Claude run hit the ${MAX_TURNS}-turn limit — not retrying"
+            give_up "$rc"
+          elif (( $(remaining) >= MIN_RETRY_SECS )); then
             echo "::warning::Claude run $why, retrying once with $(remaining)s left"
             if attempt; then
               :

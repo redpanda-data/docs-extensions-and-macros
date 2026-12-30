@@ -154,7 +154,7 @@
         },
         "$refs": {
           "type": "array",
-          "description": "Array of $ref paths to merge into this command (e.g., ['#/definitions/common-kafka-flags'])",
+          "description": "Not supported. The generator ignores it and validate-overrides reports it as an error. To share flag text, put a $ref on the flag itself (flags.<name>.$ref).",
           "items": {
             "type": "string"
           }

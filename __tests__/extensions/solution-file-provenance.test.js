@@ -14,17 +14,16 @@ const { tagFromDirective } = extension
 
 // @antora/asciidoc-loader is a transitive dependency (via @antora/site-generator),
 // so it may not be hoisted. Resolve it the way the repo's other loader-backed
-// tests do.
+// tests do. If neither path loads it, the error surfaces: a skipped render
+// suite would pass without checking anything.
 let loadAsciiDoc = null
 try {
   loadAsciiDoc = require('@antora/asciidoc-loader')
 } catch (_) {
-  try {
-    const { createRequire } = require('module')
-    loadAsciiDoc = createRequire(require.resolve('@antora/site-generator'))('@antora/asciidoc-loader')
-  } catch (_) { /* render tests are skipped */ }
+  const { createRequire } = require('module')
+  loadAsciiDoc = createRequire(require.resolve('@antora/site-generator'))('@antora/asciidoc-loader')
 }
-const renderTest = loadAsciiDoc ? test : test.skip
+const renderTest = test
 
 const GO = `package main
 
@@ -40,12 +39,12 @@ topics:
 # end::topics[]
 `
 
-function exampleFile (relative, contents) {
+function exampleFile (relative, contents, module = 'multiplayer-gaming') {
   return {
     src: {
       component: 'solutions',
       version: '',
-      module: 'multiplayer-gaming',
+      module,
       family: 'example',
       relative,
       basename: relative.split('/').pop(),
@@ -64,6 +63,8 @@ const EXAMPLES = new Map([
   ],
   ['steps/build-leaderboard/commands.sh', exampleFile('steps/build-leaderboard/commands.sh', MAKEFILE)],
   ['services/steps/main.go', exampleFile('services/steps/main.go', GO)],
+  ['services/unused/main.go', exampleFile('services/unused/main.go', 'package main\n\nfunc unused() {}\n')],
+  ['shared/main.go', exampleFile('shared/main.go', GO, 'other-module')],
 ])
 
 const contentCatalog = {
@@ -262,6 +263,18 @@ describe('solution snippet provenance', () => {
   renderTest('a hand-written listing in a list item after an include carries nothing', () => {
     const html = render(STEP(WHOLE_FILE, HAND_WRITTEN))
     expect(listings(html).map((b) => b.file)).toEqual(['services/leaderboard/main.go', undefined])
+  })
+
+  renderTest('a directive a false conditional skipped is not taken for a later nested listing', () => {
+    const skipped = 'ifdef::no-such-attribute[]\n[,go]\n----\ninclude::example$services/unused/main.go[]\n----\nendif::[]\n\n'
+    const [block] = listings(render(skipped + COLLAPSIBLE(WHOLE_FILE)))
+    expect(block.file).toBe('services/leaderboard/main.go')
+  })
+
+  renderTest('an example included from another module carries nothing', () => {
+    const [block] = listings(render('[,go]\n----\ninclude::other-module:example$shared/main.go[]\n----\n'))
+    expect(block.file).toBeUndefined()
+    expect(block.classes).not.toContain('sol-snippet')
   })
 
   renderTest('an existing role on the block survives', () => {

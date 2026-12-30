@@ -12,6 +12,7 @@
 
 const fs = require('fs')
 const os = require('os')
+const YAML = require('yaml')
 const path = require('path')
 const { spawnSync } = require('child_process')
 
@@ -157,7 +158,12 @@ function frozenInputs (item) {
   if (!fs.existsSync(diffFile) || !fs.existsSync(findingsFile)) {
     throw new Error(`no frozen inputs in ${path.relative(process.cwd(), dir)}; run --refresh-diffs --case ${item.id}`)
   }
-  return { diff: fs.readFileSync(diffFile, 'utf8'), findings: fs.readFileSync(findingsFile, 'utf8') }
+  const watchedFile = path.join(dir, 'watched-changes.md')
+  return {
+    diff: fs.readFileSync(diffFile, 'utf8'),
+    findings: fs.readFileSync(findingsFile, 'utf8'),
+    watched: fs.existsSync(watchedFile) ? fs.readFileSync(watchedFile, 'utf8') : null
+  }
 }
 
 /**
@@ -197,6 +203,10 @@ function refreshItem (item, wf, cloneRoot) {
   fs.mkdirSync(out, { recursive: true })
   fs.writeFileSync(path.join(out, 'pr-diff.patch'), diff)
   fs.writeFileSync(path.join(out, 'lint-findings.json'), JSON.stringify(findings, null, 2) + '\n')
+  const watched = watchedChanges(item, wf, dir)
+  const watchedFile = path.join(out, 'watched-changes.md')
+  if (watched) fs.writeFileSync(watchedFile, watched)
+  else fs.rmSync(watchedFile, { force: true })
   const decls = (findings.summary && findings.summary.totalDeclarations) || 0
   const removals = (findings.summary && findings.summary.removedSurfaceLines) || 0
   return { bytes: Buffer.byteLength(diff), leftOut, decls, removals, surfaces }
@@ -220,6 +230,69 @@ function callerSurfaces (dir) {
   if (fs.existsSync(file)) return parseSurfaces(fs.readFileSync(file, 'utf8'))
   const r = spawnSync('git', ['-C', dir, 'show', `refs/remotes/origin/HEAD:${CALLER}`], { encoding: 'utf8' })
   return r.status === 0 ? parseSurfaces(r.stdout) : null
+}
+
+/**
+ * The impact_paths the caller passes, from its copy at head_sha or the
+ * default branch's, as callerSurfaces reads surfaces. An item may set
+ * impact_paths itself, for a PR older than the caller's watched paths.
+ */
+function callerImpactPaths (dir) {
+  const file = path.join(dir, CALLER)
+  const text = fs.existsSync(file)
+    ? fs.readFileSync(file, 'utf8')
+    : (spawnSync('git', ['-C', dir, 'show', `refs/remotes/origin/HEAD:${CALLER}`], { encoding: 'utf8' }).stdout || '')
+  try {
+    const jobs = (YAML.parse(text) || {}).jobs || {}
+    for (const job of Object.values(jobs)) {
+      if (job && job.with && typeof job.with.impact_paths === 'string') return job.with.impact_paths
+    }
+  } catch {}
+  return null
+}
+
+/**
+ * watched-changes.md as the workflow's "Collect changes under the watched
+ * paths" step writes it, by running that step's own script in the clone,
+ * after the install-pack check that feeds it notes. null when the workflow
+ * has no such step, no paths are watched, or nothing under them changed.
+ */
+function watchedChanges (item, wf, dir) {
+  const impactPaths = item.impact_paths || callerImpactPaths(dir)
+  if (!wf.watchedScript || !impactPaths) return null
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'doc-impact-watched-'))
+  try {
+    if (fs.existsSync(path.join(dir, 'install-pack'))) {
+      spawnSync('node', [evalLib.DOC_TOOLS, 'detect-install-pack-changes', '--repo', dir, '--diff', item.base_sha,
+        '--notes-output', path.join(tmp, 'install-pack-notes.txt')], { encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 })
+    }
+    const out = path.join(tmp, 'out')
+    const r = spawnSync('bash', ['-c', wf.watchedScript], {
+      cwd: dir,
+      encoding: 'utf8',
+      env: {
+        ...process.env,
+        BASE: item.base_sha,
+        BASE_REF: 'main',
+        DEFAULT_BRANCH: 'main',
+        AUTHOR: item.author || 'eval',
+        AUTHOR_TYPE: 'User',
+        TITLE: item.title,
+        IMPACT_PATHS: impactPaths,
+        STATE_DIR: path.join(tmp, 'state'),
+        RUNNER_TEMP: tmp,
+        GITHUB_OUTPUT: out
+      }
+    })
+    if (r.status !== 0) throw new Error(`watched-paths step exited ${r.status}: ${(r.stderr || '').slice(0, 2000)}`)
+    const file = path.join(dir, 'watched-changes.md')
+    if (!fs.existsSync(file)) return null
+    const text = fs.readFileSync(file, 'utf8')
+    fs.rmSync(file)
+    return text
+  } finally {
+    fs.rmSync(tmp, { recursive: true, force: true })
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -328,12 +401,15 @@ function runItem (item, ctx) {
   // hands the model the same pr-notes.md. Items carry no base branch; they
   // are PRs into the default branch, the only base the workflow reads.
   const notes = declaredChanges(item.body)
-  if (decls === 0 && removals === 0 && !notes.declared) {
+  // Likewise for changes under the caller's watched paths, frozen as
+  // watched-changes.md by --refresh-diffs.
+  const watched = inputs.watched || null
+  if (decls === 0 && removals === 0 && !notes.declared && !watched) {
     // The workflow skips the model entirely here, so the pass never runs.
     // Not scored: a no_change item would earn an abstention the pass never
     // made, and a needs_docs item could never be flagged.
     ev.status = 'GATE_CLOSED'
-    ev.notes.push('gate closed (no declarations, no removals, nothing declared in the description): the workflow would not run the pass, so the item is not scored')
+    ev.notes.push('gate closed (no declarations, no removals, nothing declared in the description, no watched changes): the workflow would not run the pass, so the item is not scored')
     return ev
   }
 
@@ -357,6 +433,7 @@ function runItem (item, ctx) {
     fs.writeFileSync(path.join(work, 'lint-findings.json'), inputs.findings)
     fs.writeFileSync(path.join(work, 'pr-view.json'), JSON.stringify({ title: item.title, body: item.body, url: item.pr_url || null }, null, 2) + '\n')
     if (notes.declared) fs.writeFileSync(path.join(work, 'pr-notes.md'), notes.text)
+    if (watched) fs.writeFileSync(path.join(work, 'watched-changes.md'), watched)
     const prompt = lib.buildPrompt(prompts, item)
     fs.writeFileSync(path.join(caseDir, 'prompt.txt'), prompt)
     fs.copyFileSync(path.join(work, 'pr-diff.patch'), path.join(caseDir, 'pr-diff.patch'))
