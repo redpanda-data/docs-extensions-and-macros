@@ -5,6 +5,7 @@ const path = require('path')
 
 const { SourceCache } = require('../source-text')
 const { STANDARD } = require('../standards')
+const { CLI_BACKTICK_RULE } = require('../rules/common')
 const {
   maskComments,
   findBalancedClose,
@@ -40,11 +41,13 @@ const CONVENTION = {
   verbatim_asciidoc: false,
   transformer: 'formatDescription',
   // Code values formatDescription wraps in inline code by itself, so a bare
-  // one in the source is not a finding. Long is a Go raw string and cannot
-  // hold a backtick at all, which is why the generator does this. Keep in
-  // step with the auto-backtick passes in tools/rpk-docs/generate-rpk-docs.js.
+  // one in the source is not a finding. CLI help text holds no backticks
+  // (the common cli-backtick rule), and Long is a Go raw string that cannot
+  // hold one anyway, which is why the generator does this: its own passes
+  // format flags and the path prefixes below, and formatInlineCode
+  // (extension-utils/inline-code.js) formats snake_case names and paths.
   auto_inline_code: {
-    kinds: ['flag'],
+    kinds: ['identifier', 'flag', 'path'],
     path_prefixes: ['/etc/', '/var/', '/usr/', '/home/', '/tmp/', '~/.']
   }
 }
@@ -309,12 +312,15 @@ function isHeadingLine (lines, i) {
 
 /** Surface-specific convention rules. */
 const RULES = [
+  // No backticks in CLI help text (shared with the other CLI surfaces).
+  CLI_BACKTICK_RULE,
   {
     name: 'rpk-short-multiline',
     description: 'Short must be a single line',
     why: 'A Short is the one-line summary in command lists and the page description, so a second line breaks that summary.',
     standard: STANDARD.rpk,
     severity: 'warning',
+    tier: 'unclear',
     check: (decl) => {
       if (decl.meta.kind !== 'short') return []
       const text = (decl.string || '').trim()
@@ -330,6 +336,7 @@ const RULES = [
     why: 'Short and flag usage strings are labels, not sentences, and the rpk docs formatter adds punctuation where the page needs it.',
     standard: STANDARD.rpk,
     severity: 'warning',
+    tier: 'style',
     check: (decl) => {
       if (decl.meta.kind !== 'short' && decl.meta.kind !== 'flag') return []
       const text = (decl.string || '').trim()
@@ -347,6 +354,7 @@ const RULES = [
     why: 'The rpk docs formatter turns an ALLCAPS line in Long into a section heading, so ALLCAPS used for emphasis becomes an unintended heading.',
     standard: STANDARD.rpk,
     severity: 'info',
+    tier: 'style',
     check: (decl) => {
       if (decl.meta.kind !== 'long' || !decl.string) return []
       const issues = []
@@ -365,6 +373,7 @@ const RULES = [
     why: 'A line of ==== or ---- in Long becomes an AsciiDoc block delimiter with nothing to close it, which breaks the rest of the generated page.',
     standard: STANDARD.rpk,
     severity: 'warning',
+    tier: 'unclear',
     check: (decl) => {
       if (decl.meta.kind !== 'long' || !decl.string) return []
       const issues = []

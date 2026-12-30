@@ -7,5 +7,5 @@ docker compose up -d --wait
 # end::up[]
 
 # tag::info[]
-rpk cluster info
+docker compose exec redpanda rpk cluster info
 # end::info[]

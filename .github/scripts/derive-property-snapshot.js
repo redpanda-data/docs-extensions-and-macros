@@ -14,9 +14,10 @@
  * exceptions, both overrides that act on the source description rather than
  * replacing it:
  *
- * - links with no prose of its own (no description, example or admonition
- *   text): the links apply to the source description, so the test needs it
- *   to check them against.
+ * - links with no description of its own: the links apply to the source
+ *   description, so the test needs it to check them against. An example or
+ *   an admonition does not replace the source description, so an override
+ *   that has one still needs it.
  * - includes with no description of its own: the generator appends each
  *   include:: directive to the source description, so without it there is
  *   nothing to append to.
@@ -37,8 +38,6 @@ const KEEP = ['name', 'config_scope', 'type', 'cloud_supported', 'cloud_editable
 function linksOnly (override) {
   if (!override || !override.links) return false
   if (typeof override.description === 'string' || Array.isArray(override.description)) return false
-  if (typeof override.example === 'string' || Array.isArray(override.example)) return false
-  if (Array.isArray(override.admonitions) && override.admonitions.some((a) => typeof (a && a.text) === 'string')) return false
   return true
 }
 

@@ -984,6 +984,24 @@ describe('modify-connect-tag-playbook falls back when the latest release has no 
   })
 })
 
+describe('connect-docs-asset releaseState', () => {
+  it('reads the release without the token when the token is rejected', async () => {
+    const calls = []
+    const fetchImpl = async (url, { headers }) => {
+      calls.push(headers.Authorization)
+      if (headers.Authorization) return { ok: false, status: 401 }
+      return { ok: true, status: 200, json: async () => ({ published_at: '2026-01-02T03:04:05Z', assets: [] }) }
+    }
+    const state = await asset.releaseState('v4.119.0', { fetchImpl, token: 'expired' })
+    expect(calls).toEqual(['Bearer expired', undefined])
+    expect(state).toEqual({ publishedAt: new Date('2026-01-02T03:04:05Z'), hasAsset: false })
+  })
+  it('returns null when the release cannot be read without a token either', async () => {
+    const fetchImpl = async () => ({ ok: false, status: 403 })
+    expect(await asset.releaseState('v4.119.0', { fetchImpl, token: 'expired' })).toBeNull()
+  })
+})
+
 describe('list-connect-releases', () => {
   const list = jest.requireActual('../../extensions/version-fetcher/list-connect-releases')
   it('asks for one page of at most the limit and never returns more', async () => {

@@ -148,9 +148,10 @@ function nestedDirectiveBound (block, file, pageLines) {
 /**
  * The example file a nested listing was included from, as an Antora source
  * record, or null. Resolved through the content catalog when the loader passes
- * one, which also proves the include resolved; the block's first line must be
+ * one, which also proves the include resolved; every line of the block must be
  * in that file, so a line number that drifted onto some other listing's
- * directive is never taken for this one.
+ * directive, or a directive a false conditional skipped, is never taken for
+ * this one.
  */
 function nestedIncludedSrc (block, file, directive, contentCatalog) {
   const m = EXAMPLE_DIRECTIVE_RX.exec(directive)
@@ -168,8 +169,9 @@ function nestedIncludedSrc (block, file, directive, contentCatalog) {
     return null
   }
   if (!resolved || !resolved.src || !resolved.contents) return null
-  const first = (typeof block.getSourceLines === 'function' ? block.getSourceLines() : []).find((l) => String(l).trim())
-  if (first !== undefined && !resolved.contents.toString('utf8').includes(String(first).trim())) return null
+  const lines = (typeof block.getSourceLines === 'function' ? block.getSourceLines() : []).map((l) => String(l).trim()).filter(Boolean)
+  const text = resolved.contents.toString('utf8')
+  if (!lines.every((l) => text.includes(l))) return null
   return resolved.src
 }
 
@@ -236,6 +238,9 @@ function register (registry, context = {}) {
           }
         }
         if (!src || src.family !== EXAMPLE_FAMILY || !src.relative) continue
+        // Another module's example is not one of this solution's files, and
+        // its relative path alone would name the wrong one.
+        if (['component', 'version', 'module'].some((k) => src[k] !== undefined && file.src[k] !== undefined && src[k] !== file.src[k])) continue
         if (isStepScaffolding(src.relative)) continue
         const marker = `${MARKER_PREFIX}${stamped.size + 1}`
         stamped.set(marker, { path: src.relative, tag: tagFromDirective(directive || includeDirectiveLine(block, file, pageLines)) })

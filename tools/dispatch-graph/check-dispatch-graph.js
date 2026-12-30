@@ -75,8 +75,6 @@ const DEFAULT_REPOS = [
   { repo: 'redpanda-data/docs-site', role: 'docs' },
   { repo: 'redpanda-data/docs-ui', role: 'docs' },
   { repo: 'redpanda-data/docs-extensions-and-macros', role: 'docs' },
-  // The Slack review scan here dispatches slack-review-request to every
-  // docs repo's review caller (a fan-out sender).
   { repo: 'redpanda-data/docs-team-standards', role: 'docs' },
 ]
 

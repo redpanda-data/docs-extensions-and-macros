@@ -13,6 +13,7 @@ const { generateRpkDiff, printDiffReport, generateWhatsNewSection, flattenToMap 
 const { loadAndValidateOverrides, ValidationResult } = require('./validate-overrides')
 const { validateDirectory, formatResults } = require('./validate-output')
 const { runOutputCheck } = require('./check-output')
+const { isRpkOwnedPluginPath } = require('./known-plugins')
 const { gitAuthEnv, redactCredentials } = require('../../cli-utils/git-credential-env')
 
 /**
@@ -396,6 +397,17 @@ function ensureGoAvailable (sourcePath, log = console.log) {
   )
 }
 
+// How long a `go run` of rpk or of the source-string locator may take. On a
+// machine with an empty module cache, such as a CI runner, Go downloads every
+// dependency before it compiles, which alone can take more than two minutes.
+const GO_RUN_TIMEOUT_MS = 15 * 60 * 1000
+
+// spawnSync reports a timeout as error.code ETIMEDOUT, with a null status.
+const timedOut = (result) => Boolean(result.error && result.error.code === 'ETIMEDOUT')
+
+// Go's module download progress is not part of an error.
+const withoutDownloadLines = (stderr) => String(stderr || '').split('\n').filter((l) => !/^go: downloading /.test(l)).join('\n').trim()
+
 /**
  * Fetch rpk tree by running from Go source code
  * Useful for pre-releases before Docker images are published
@@ -431,12 +443,22 @@ function fetchRpkTreeFromSource(sourcePath, log = console.log) {
   const result = spawnSync('go', ['run', 'cmd/rpk/main.go', '--print-tree'], {
     cwd: sourcePath,
     encoding: 'utf8',
-    timeout: 120000, // 2 minutes (includes build time)
+    timeout: GO_RUN_TIMEOUT_MS, // includes the module download and the build
     maxBuffer: 50 * 1024 * 1024
   })
 
+  if (timedOut(result)) {
+    throw new Error(
+      `Building and running rpk from source did not finish within ${GO_RUN_TIMEOUT_MS / 60000} minutes, so it was stopped.\n` +
+      'On a machine with an empty Go module cache most of that time is the dependency download. ' +
+      'Run "go mod download" in the source directory first, or check the network.'
+    )
+  }
+  if (result.error) {
+    throw new Error(`Failed to build/run rpk from source: ${result.error.message}`)
+  }
   if (result.status !== 0) {
-    const stderr = result.stderr || ''
+    const stderr = withoutDownloadLines(result.stderr)
     if (stderr.includes('unknown flag')) {
       throw new Error(
         `rpk source does not support --print-tree flag.\n` +
@@ -494,9 +516,12 @@ function locateRpkSourceStrings (sourcePath, log = console.log) {
   const result = spawnSync('go', ['run', '.', '--repo', path.resolve(sourcePath)], {
     cwd: analyzerDir,
     encoding: 'utf8',
-    timeout: 120000,
+    timeout: GO_RUN_TIMEOUT_MS,
     maxBuffer: 50 * 1024 * 1024
   })
+  if (timedOut(result)) {
+    throw new Error(`The rpk source-string locator did not finish within ${GO_RUN_TIMEOUT_MS / 60000} minutes, so it was stopped.`)
+  }
   if (result.error) {
     throw new Error(`Failed to run the rpk source-string locator: ${result.error.message}`)
   }
@@ -682,6 +707,10 @@ function fetchRpkTreeFromLinuxSource(sourcePath, pluginPins = {}) {
     console.log('Installing plugins for complete command coverage...')
     const failedPlugins = []
     const installedPlugins = []
+    // Pins that an install actually used. A pin rpk rejected (the install
+    // then fell back to latest) or a pin for a plugin without a version flag
+    // is left out, so recordPluginVersions looks up what really installed.
+    const appliedPins = {}
     for (const plugin of KNOWN_PLUGINS) {
       // A pin installs a specific version instead of the manifest's latest.
       // This is how pre-GA plugins (no version promoted to latest) get into a
@@ -698,11 +727,13 @@ function fetchRpkTreeFromLinuxSource(sourcePath, pluginPins = {}) {
       }
 
       console.log(`  Installing plugin: ${plugin}${pin ? ` (pinned to ${pin})` : ''}...`)
+      let pinApplied = Boolean(pin && versionFlag)
       let installResult = runInstall(true)
       if (installResult.status !== 0 && pin) {
         const output = `${installResult.stderr || ''}${installResult.stdout || ''}`
         if (output.includes('unknown flag') || output.includes('is not valid')) {
           console.warn(`    rpk rejected the version pin for ${plugin}; retrying without the pin (installs latest)`)
+          pinApplied = false
           installResult = runInstall(false)
         }
       }
@@ -710,6 +741,7 @@ function fetchRpkTreeFromLinuxSource(sourcePath, pluginPins = {}) {
       if (installResult.status === 0) {
         console.log(`    ✓ ${plugin} installed`)
         installedPlugins.push(plugin)
+        if (pinApplied) appliedPins[plugin] = pin
       } else {
         const stderr = installResult.stderr || ''
         const stdout = installResult.stdout || ''
@@ -792,7 +824,7 @@ function fetchRpkTreeFromLinuxSource(sourcePath, pluginPins = {}) {
       }
     }
 
-    return { tree, failedPlugins, installedPlugins, pluginFlagSources }
+    return { tree, failedPlugins, installedPlugins, pluginFlagSources, appliedPins }
   } finally {
     // Clean up container
     console.log('Cleaning up build container...')
@@ -1048,10 +1080,20 @@ function updateOverridesWithIntroducedVersions(diffData, overridesPath, version,
     return
   }
 
-  // "rpk connect lint" -> pluginVersions.connect, else the rpk version
+  // "rpk connect lint" -> pluginVersions.connect, else the rpk version.
+  // The plugin root and its install/uninstall/upgrade shim ship in rpk, so
+  // they take the rpk version (isRpkOwnedPluginPath).
+  const pluginOwned = (cmdPath) => !isRpkOwnedPluginPath(cmdPath) && KNOWN_PLUGINS.includes(cmdPath.split(' ')[1])
   const versionFor = (cmdPath) => {
     const topLevel = cmdPath.split(' ')[1]
-    return pluginVersions[topLevel] || version
+    return (pluginOwned(cmdPath) && pluginVersions[topLevel]) || version
+  }
+  // A new flag on the plugin root is the plugin's when the plugin defines it
+  const flagPluginOwned = (cmdPath, flag) => pluginOwned(cmdPath) ||
+    (cmdPath.split(' ').length === 2 && KNOWN_PLUGINS.includes(cmdPath.split(' ')[1]) && flag.from_plugin === true)
+  const flagVersionFor = (cmdPath, flag) => {
+    const topLevel = cmdPath.split(' ')[1]
+    return (flagPluginOwned(cmdPath, flag) && pluginVersions[topLevel]) || version
   }
 
   // Plugin-owned entries are only stamped when the caller vouches that the
@@ -1063,9 +1105,9 @@ function updateOverridesWithIntroducedVersions(diffData, overridesPath, version,
     ? new Set(options.attributablePlugins)
     : null
   const skippedByPlugin = new Map()
-  const stampable = (cmdPath) => {
+  const stampable = (cmdPath, owned = pluginOwned(cmdPath)) => {
     const topLevel = cmdPath.split(' ')[1]
-    if (!KNOWN_PLUGINS.includes(topLevel) || !attributable) return true
+    if (!owned || !attributable) return true
     if (attributable.has(topLevel)) return true
     skippedByPlugin.set(topLevel, (skippedByPlugin.get(topLevel) || 0) + 1)
     return false
@@ -1109,7 +1151,7 @@ function updateOverridesWithIntroducedVersions(diffData, overridesPath, version,
     for (const newFlag of diffData.details.newFlags) {
       const cmdPath = newFlag.commandPath
       const flagName = newFlag.flagName
-      if (!stampable(cmdPath)) continue
+      if (!stampable(cmdPath, flagPluginOwned(cmdPath, newFlag))) continue
 
       if (!overrides.commands[cmdPath]) {
         overrides.commands[cmdPath] = {}
@@ -1123,7 +1165,7 @@ function updateOverridesWithIntroducedVersions(diffData, overridesPath, version,
 
       // Only set if not already set (preserve manual overrides)
       if (!overrides.commands[cmdPath].flags[flagName].introducedInVersion) {
-        overrides.commands[cmdPath].flags[flagName].introducedInVersion = versionFor(cmdPath)
+        overrides.commands[cmdPath].flags[flagName].introducedInVersion = flagVersionFor(cmdPath, newFlag)
         flagsUpdated++
       }
     }
@@ -1769,15 +1811,18 @@ function preserveLinuxOnlyCommands(tree, fallbackTree) {
 /**
  * Parse the local "Flags:" section of cobra --help output into flag objects
  * matching the shape rpk --print-tree emits for compiled-in commands.
- * The "Global Flags:" section is ignored: rpk-core globals are documented by
- * the shared global-flags table, and plugin-global flags are captured from
- * the plugin root command's own Flags section.
+ * The "Global Flags:" section is skipped unless asked for with
+ * `section: 'Global Flags'`: a plugin binary lists its own persistent flags
+ * there (rpk's globals are not in it), and enrichPluginTreeWithFlags puts
+ * them on the plugin root.
  * @param {string} helpText - Output of `rpk <command> --help`
+ * @param {Object} [options]
+ * @param {string} [options.section='Flags'] - Section heading to read
  * @returns {Array<Object>} Flags: { name, shorthand?, type, description, default? }
  */
-function parseCobraFlags(helpText) {
+function parseCobraFlags(helpText, { section = 'Flags' } = {}) {
   const lines = (helpText || '').split('\n')
-  const start = lines.findIndex(l => /^Flags:\s*$/.test(l))
+  const start = lines.findIndex(l => l.replace(/\s+$/, '') === `${section}:`)
   if (start === -1) return []
 
   const flags = []
@@ -1791,7 +1836,9 @@ function parseCobraFlags(helpText) {
     if (/^\S/.test(line)) break // next section (Global Flags:, Use "...", ...)
     if (line.trim() === '') break
 
-    const m = line.match(/^\s+(?:-(\w),\s+)?--([\w.-]+)(?:\s+(\S+))?\s{2,}(.*)$/)
+    // The value name can be several words: pflag uses a backquoted word in
+    // the usage as the name (rpai's `--rpai-environment env use`)
+    const m = line.match(/^\s+(?:-(\w),\s+)?--([\w.-]+)(?: (\S+(?: \S+)*))?\s{2,}(.*)$/)
     if (m) {
       const [, shorthand, name, valueType, desc] = m
       skipping = name === 'help'
@@ -1873,6 +1920,10 @@ function parseUrfaveFlags(helpText) {
         flag.default = def[1]
         flag.description = flag.description.slice(0, def.index).trim()
       }
+      // urfave/cli help prints no value type. A value flag whose default is
+      // a whole number is an IntFlag (blobl --threads, --max-token-length);
+      // a StringFlag prints a non-empty default in quotes.
+      if (flag.type === 'string' && /^-?\d+$/.test(flag.default || '')) flag.type = 'int'
       flags.push(flag)
     } else if (flags.length > 0 && urfaveIndent !== null && line.search(/\S/) > urfaveIndent) {
       // Continuation lines may begin with flag-looking tokens; see the
@@ -1975,6 +2026,12 @@ function fillUsageArgsFromHelp(cmd, argPath, helpText) {
  */
 function enrichPluginTreeWithFlags(node, execHelp) {
   let enriched = 0
+  // The plugin's persistent flags, from the "Global Flags:" section of each
+  // subcommand's cobra help. `rpk <plugin> --help` prints rpk's own help, so
+  // the plugin root never lists them itself. Only flags every subcommand
+  // lists belong to the whole plugin; a command group's persistent flags
+  // show up only under that group.
+  let pluginGlobals = null
   const walk = (cmd, argPath) => {
     if (!cmd.flags || cmd.flags.length === 0) {
       const helpText = execHelp(argPath)
@@ -1985,6 +2042,14 @@ function enrichPluginTreeWithFlags(node, execHelp) {
           cmd.flags = flags
           enriched++
         }
+        // The shim's help is rpk's own, whose Global Flags are rpk's
+        const isShim = argPath.length === 2 && PLUGIN_SHIM_SUBCOMMANDS.has(argPath[1])
+        if (argPath.length > 1 && !isShim && /^Global Flags:\s*$/m.test(helpText)) {
+          const globals = parseCobraFlags(helpText, { section: 'Global Flags' })
+          pluginGlobals = pluginGlobals === null
+            ? globals
+            : pluginGlobals.filter(g => globals.some(f => f.name === g.name))
+        }
       }
     }
     for (const child of cmd.commands || []) {
@@ -1992,6 +2057,11 @@ function enrichPluginTreeWithFlags(node, execHelp) {
     }
   }
   walk(node, [node.name])
+  if (pluginGlobals && pluginGlobals.length > 0 && (!node.flags || node.flags.length === 0)) {
+    // Marked so the diff can tell them from flags rpk defines on the root
+    node.flags = pluginGlobals.map(f => ({ ...f, plugin_global: true }))
+    enriched++
+  }
   return enriched
 }
 
@@ -2097,6 +2167,64 @@ function replaceHomeDir(text, homeDir) {
     out = out.replace(new RegExp(`(?<![\\w./-])${escaped}(?=[/\\s"'\\\\)\\]]|$)`, 'gm'), '~')
   }
   return out
+}
+
+/**
+ * Carry a plugin's subtree forward from the baseline snapshot when its
+ * install failed during a full regeneration. A failed install leaves only
+ * the install/uninstall/upgrade shim in the tree, so saving that tree would
+ * drop every plugin command from the snapshot, the published attachment and
+ * plugin_versions. The baseline subtree is still what that plugin version
+ * documents, so it is kept, with this run's shim commands (they ship in rpk)
+ * in place of the baseline's.
+ * @param {Object} tree - Full command tree from this run (root node)
+ * @param {Object|Object[]|null} baseline - Previous snapshot JSON (raw_tree,
+ *   plugin_versions, plugin_flag_sources), or several in order of preference.
+ *   Each plugin is restored from the first one that has its commands.
+ * @param {string[]} failedPlugins - Plugins whose install failed
+ * @returns {{ tree: Object, carried: Array<{plugin: string, version: string|null, flagSource: string|null}>, dropped: string[] }}
+ *   carried: plugins restored from the baseline; dropped: failed plugins the
+ *   baseline could not restore
+ */
+function carryForwardFailedPlugins(tree, baseline, failedPlugins = []) {
+  const carried = []
+  const dropped = []
+  if (!failedPlugins.length) return { tree, carried, dropped }
+  const baselines = (Array.isArray(baseline) ? baseline : [baseline]).filter(Boolean)
+  const pluginNodeIn = (snapshot, plugin) => {
+    const baseTree = snapshot.raw_tree || snapshot.tree
+    const base = baseTree && (baseTree.commands || []).find(c => c.name === plugin)
+    const baseHasPlugin = base && (
+      pluginNodeHasRealCommands(base) ||
+      (ROOT_ONLY_PLUGINS.has(plugin) && (base.flags || []).some(f => f.from_plugin === true))
+    )
+    return baseHasPlugin ? base : null
+  }
+  let out = tree
+  for (const plugin of failedPlugins) {
+    const current = (out.commands || []).find(c => c.name === plugin)
+    // A snapshot saved by an earlier failed run holds only the shim, so look
+    // past it to the next baseline
+    const source = baselines.find(snapshot => pluginNodeIn(snapshot, plugin))
+    const base = source && pluginNodeIn(source, plugin)
+    if (!current || !base) {
+      dropped.push(plugin)
+      continue
+    }
+    const shims = (current.commands || []).filter(c => PLUGIN_SHIM_SUBCOMMANDS.has(c.name))
+    const restored = JSON.parse(JSON.stringify(base))
+    restored.commands = [
+      ...(restored.commands || []).filter(c => !PLUGIN_SHIM_SUBCOMMANDS.has(c.name)),
+      ...shims
+    ].sort((a, b) => a.name.localeCompare(b.name))
+    out = splicePluginNode(out, plugin, restored)
+    carried.push({
+      plugin,
+      version: (source.plugin_versions && source.plugin_versions[plugin]) || null,
+      flagSource: (source.plugin_flag_sources && source.plugin_flag_sources[plugin]) || null
+    })
+  }
+  return { tree: out, carried, dropped }
 }
 
 /**
@@ -2317,6 +2445,7 @@ async function handleRpkDocsGeneration(options = {}) {
     fromSource, // Path to local rpk Go source directory
     fromJson, // Path to existing versioned JSON file to regenerate from
     plugin, // Refresh a single plugin's subtree (requires fromJson)
+    resaveSnapshot = false, // With fromJson: rewrite the snapshot's merged tree when overrides changed it
     pluginVersion, // Version to pin for the plugin install (defaults to latest)
     pluginPins = {}, // Per-plugin version pins for full generation (pre-GA plugins)
     rpkBin, // Existing rpk binary to use for the plugin refresh
@@ -2392,6 +2521,14 @@ async function handleRpkDocsGeneration(options = {}) {
   let failedPlugins = []
   let installedPlugins = []
   let pluginFlagSources = {}
+  // Pins the Linux build's installs actually used (see
+  // fetchRpkTreeFromLinuxSource). Native builds install no plugins, so they
+  // keep recording the requested pins.
+  let appliedPins = null
+  // Failed plugins restored from the baseline snapshot, and failed plugins
+  // no baseline could restore. Both are listed in the PR summary.
+  let carriedPlugins = []
+  let droppedPlugins = []
 
   try {
     // Fast path: regenerate from existing JSON file
@@ -2573,8 +2710,33 @@ async function handleRpkDocsGeneration(options = {}) {
         jsonData.tree = enhancedTree
         jsonData.plugin_versions = pluginVersions
         jsonData.plugin_flag_sources = refreshFlagSources
-        jsonData.generated_at = new Date().toISOString()
+        // Keep the baseline generated_at. A plugin refresh changes only its
+        // own subtree and plugin_versions entry; stamping a new time on the
+        // shared top-level line would make every parallel plugin PR conflict.
         saveVersionedJson(jsonData, rpkVersion, dataDir)
+      }
+
+      // An overrides-only re-render changes no command, so the plugin branch
+      // above never runs and the snapshot's merged `tree` keeps the old
+      // override text. Everything that reads the snapshot (the published
+      // attachment, the docs MCP server) then serves stale descriptions.
+      // Rewrite only `tree`, in place, and only when it differs.
+      if (resaveSnapshot && !plugin) {
+        if (!jsonData.raw_tree) {
+          console.log('Snapshot has no raw_tree: leaving its tree as is')
+        } else {
+          const enhancedTree = overridesData
+            ? applyOverridesToTree(tree, resolveReferences(overridesData, overridesData), '')
+            : tree
+          if (JSON.stringify(enhancedTree) === JSON.stringify(jsonData.tree)) {
+            console.log('Snapshot tree unchanged')
+          } else {
+            jsonData.tree = enhancedTree
+            jsonData.generated_at = new Date().toISOString()
+            fs.writeFileSync(jsonPath, JSON.stringify(jsonData, null, 2), 'utf8')
+            console.log(`Rewrote the snapshot tree in ${jsonPath}`)
+          }
+        }
       }
 
       // Generate AsciiDoc documentation
@@ -2782,7 +2944,7 @@ async function handleRpkDocsGeneration(options = {}) {
       try {
         // Build on Linux (in container) - has all commands
         console.log('Building rpk in Linux container...')
-        const { tree: linuxTree, failedPlugins: linuxFailedPlugins, installedPlugins: linuxInstalledPlugins, pluginFlagSources: linuxFlagSources } = fetchRpkTreeFromLinuxSource(sourcePath, pluginPins)
+        const { tree: linuxTree, failedPlugins: linuxFailedPlugins, installedPlugins: linuxInstalledPlugins, pluginFlagSources: linuxFlagSources, appliedPins: linuxAppliedPins } = fetchRpkTreeFromLinuxSource(sourcePath, pluginPins)
 
         // Build natively (on Darwin) for comparison. The Linux tree is
         // authoritative, so a comparison-build failure (for example, local
@@ -2814,6 +2976,7 @@ async function handleRpkDocsGeneration(options = {}) {
         failedPlugins = linuxFailedPlugins
         installedPlugins = linuxInstalledPlugins || []
         pluginFlagSources = linuxFlagSources || {}
+        appliedPins = linuxAppliedPins || null
       } catch (dockerErr) {
         // Docker build failed - fall back to native build
         console.warn(`\n⚠ Docker build failed: ${dockerErr.message}`)
@@ -2824,7 +2987,7 @@ async function handleRpkDocsGeneration(options = {}) {
     } else if (canBuildLinux) {
       console.log('\nBuilding rpk in Linux container...')
       try {
-        ({ tree, failedPlugins, installedPlugins = [], pluginFlagSources = {} } = fetchRpkTreeFromLinuxSource(sourcePath, pluginPins))
+        ({ tree, failedPlugins, installedPlugins = [], pluginFlagSources = {}, appliedPins = null } = fetchRpkTreeFromLinuxSource(sourcePath, pluginPins))
       } catch (dockerErr) {
         if (canBuildNative) {
           console.warn(`\n⚠ Docker build failed: ${dockerErr.message}`)
@@ -2861,7 +3024,36 @@ async function handleRpkDocsGeneration(options = {}) {
     const plugins = detectPlugins(tree)
     console.log(`Detected plugins: ${plugins.join(', ') || 'none'}`)
 
-    const pluginVersions = recordPluginVersions(tree, { pluginPins, installedPlugins })
+    // A failed plugin install leaves only rpk's shim in the tree. Restore the
+    // plugin's subtree and recorded version from a baseline snapshot (this
+    // version's existing snapshot, else the diff base when that snapshot is
+    // missing or lacks the plugin) so the saved snapshot does not silently
+    // lose every command of that plugin.
+    const baselineSnapshots = failedPlugins.length > 0
+      ? [loadVersionedJson(rpkVersion, dataDir), diffVersion ? loadVersionedJson(diffVersion, dataDir) : null]
+      : []
+    const carry = carryForwardFailedPlugins(tree, baselineSnapshots, failedPlugins)
+    tree = carry.tree
+    carriedPlugins = carry.carried
+    droppedPlugins = carry.dropped
+    for (const { plugin: carriedPlugin } of carriedPlugins) {
+      console.warn(`⚠ ${carriedPlugin} failed to install; kept its commands from the baseline snapshot`)
+    }
+    for (const droppedPlugin of droppedPlugins) {
+      console.warn(`⚠ ${droppedPlugin} failed to install and no baseline snapshot has its commands; they are missing from this snapshot`)
+    }
+
+    const pluginVersions = recordPluginVersions(tree, {
+      pluginPins: appliedPins || pluginPins,
+      installedPlugins,
+      // Carried plugins did not install this run, so the manifest's latest
+      // says nothing about them: their version comes from the baseline below
+      fetchLatest: (name) => carriedPlugins.some(c => c.plugin === name) ? null : fetchLatestPluginVersion(name)
+    })
+    for (const { plugin: carriedPlugin, version, flagSource } of carriedPlugins) {
+      if (version) pluginVersions[carriedPlugin] = version
+      if (flagSource) pluginFlagSources[carriedPlugin] = flagSource
+    }
     pluginFlagSources = pluginFlagSourcesFromTree(tree, pluginFlagSources)
     if (Object.keys(pluginVersions).length > 0) {
       console.log(`Plugin versions: ${JSON.stringify(pluginVersions)}`)
@@ -3016,7 +3208,9 @@ async function handleRpkDocsGeneration(options = {}) {
       diffData,
       validationResult,
       descriptionCoverage: computeDescriptionCoverage(tree, overridesData),
-      outputDir: finalOutputDir
+      outputDir: finalOutputDir,
+      carriedPlugins,
+      droppedPlugins
     })
 
     // Print PR summary if requested or if there are issues
@@ -3094,7 +3288,9 @@ function generatePRSummary(options) {
     validationResult,
     overrideValidation,
     descriptionCoverage,
-    outputDir
+    outputDir,
+    carriedPlugins = [],
+    droppedPlugins = []
   } = options
 
   const lines = []
@@ -3122,6 +3318,24 @@ function generatePRSummary(options) {
 
     // Version info
     lines.push(`**Version:** ${rpkVersion}`)
+    lines.push('')
+  }
+
+  // Failed plugin installs come first: they change what the snapshot holds
+  if (carriedPlugins.length > 0 || droppedPlugins.length > 0) {
+    lines.push('### Plugin install failures')
+    lines.push('')
+    lines.push('> [!WARNING]')
+    lines.push('> These plugins failed to install in this run, so their commands were not read from this build.')
+    lines.push('')
+    for (const { plugin: name, version } of carriedPlugins) {
+      lines.push(`- \`rpk ${name}\`: kept the commands${version ? ` and version (${version})` : ''} from the baseline snapshot. Its pages were not regenerated.`)
+    }
+    for (const name of droppedPlugins) {
+      lines.push(`- \`rpk ${name}\`: no baseline snapshot has its commands, so they are missing from this snapshot. Its pages were not regenerated.`)
+    }
+    lines.push('')
+    lines.push('Rerun the generation after the plugin install works again.')
     lines.push('')
   }
 
@@ -3222,18 +3436,26 @@ function generatePRSummary(options) {
       change => `- \`${change.path}\``)
   }
 
-  // Override validation: entries referencing commands the tree lacks do
-  // nothing silently, so surface them where they become actionable
+  // Override validation: entries that apply nothing (unknown commands or
+  // flags), freeze help text that upstream already fixed, or repeat help
+  // text on the same page. Surface them where they become actionable.
   if (overrideValidation && overrideValidation.errors && overrideValidation.errors.length > 0) {
+    const errs = overrideValidation.errors
+    const MAX_LISTED = 40
     lines.push('### Override Validation')
     lines.push('')
-    lines.push(`⚠ ${overrideValidation.errors.length} override entr${overrideValidation.errors.length === 1 ? 'y' : 'ies'} did not apply (unknown command paths — stale entries in the overrides file):`)
+    lines.push(`⚠ ${errs.length} override entr${errs.length === 1 ? 'y needs' : 'ies need'} fixing or deleting in rpk-overrides.json:`)
     lines.push('')
-    for (const err of overrideValidation.errors.slice(0, 10)) {
-      lines.push(`- ${typeof err === 'string' ? err : err.message || JSON.stringify(err)}`)
+    for (const err of errs.slice(0, MAX_LISTED)) {
+      if (typeof err === 'string') {
+        lines.push(`- ${err}`)
+      } else {
+        const where = err.context ? `\`${err.context}\`: ` : ''
+        lines.push(`- ${where}${(err.message || JSON.stringify(err)).split('\n')[0]}`)
+      }
     }
-    if (overrideValidation.errors.length > 10) {
-      lines.push(`- ... and ${overrideValidation.errors.length - 10} more`)
+    if (errs.length > MAX_LISTED) {
+      lines.push(`- ... and ${errs.length - MAX_LISTED} more`)
     }
     lines.push('')
   }
@@ -3395,6 +3617,7 @@ function runValidation(outputDir, options = {}) {
 
 module.exports = {
   handleRpkDocsGeneration,
+  carryForwardFailedPlugins,
   fetchRpkTreeFromSource,
   locateRpkSourceStrings,
   fetchRpkTreeFromLinuxSource,

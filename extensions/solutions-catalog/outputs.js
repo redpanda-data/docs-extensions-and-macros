@@ -156,7 +156,7 @@ function applyPageAttributes (record, publicRecord, nav) {
     // Step pages show when the solution was last verified without parsing JSON.
     if (publicRecord.verified) {
       const { runAt, redpandaVersion } = publicRecord.verified
-      if (runAt) attrs['page-solution-verified-at'] = String(runAt)
+      if (runAt && typeof runAt === 'string') attrs['page-solution-verified-at'] = runAt
       if (redpandaVersion) attrs['page-solution-verified-version'] = String(redpandaVersion)
     }
     if (publicRecord.categories.length) attrs['page-categories'] = publicRecord.categories.join(', ')
@@ -250,7 +250,7 @@ function countValues (records, pick) {
     // pick() can return undefined for a facet whose attribute the solution
     // never set, so the fallback is the point rather than defensiveness: an
     // optional axis such as industries is absent on most records.
-    for (const v of pick(r) || []) {
+    for (const v of new Set(pick(r) || [])) {
       if (v === undefined || v === null || v === '') continue
       counts.set(v, (counts.get(v) || 0) + 1)
     }
