@@ -97,6 +97,31 @@ exit \${LINT_EXIT:-0}
 `
 
 describe('doc-strings-review workflow: static contracts', () => {
+  // GitHub rejects the whole workflow file ("workflow file issue", no jobs
+  // run) when a string that holds a ${{ }} expression is longer than 21,000
+  // characters. A string with no expression has no such limit.
+  test('no string that holds an expression is over GitHub\'s 21,000-character limit', () => {
+    const LIMIT = 21000
+    const over = []
+    const walk = (node, where) => {
+      if (typeof node === 'string') {
+        if (node.includes('${{') && node.length > LIMIT) over.push(`${where} (${node.length})`)
+      } else if (Array.isArray(node)) {
+        node.forEach((v, i) => walk(v, `${where}[${i}]`))
+      } else if (node && typeof node === 'object') {
+        for (const [k, v] of Object.entries(node)) walk(v, where ? `${where}.${k}` : k)
+      }
+    }
+    walk(workflow, '')
+    expect(over).toEqual([])
+  })
+
+  test('the review prompt holds no expression, and the repository and PR number go in the system prompt', () => {
+    const review = workflow.jobs['doc-strings-review'].steps.find((s) => s.name === 'Claude review with suggestions')
+    expect(review.with.prompt).not.toMatch(/\$\{\{/)
+    expect(review.with.claude_args).toMatch(/--append-system-prompt "REPO: \$\{\{ github\.repository \}\} PR_NUMBER: \$\{\{ github\.event\.pull_request\.number \}\}"/)
+  })
+
   test('no workflow_call input is interpolated into a run: body', () => {
     // ${{ inputs.X }} is substituted textually before bash sees it, so a
     // caller-controlled input inside a run: body is command injection.

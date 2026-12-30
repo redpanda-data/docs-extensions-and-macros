@@ -1331,6 +1331,7 @@ jobs:
             --max-turns 40
             --disallowed-tools "WebFetch,WebSearch,Edit,MultiEdit,NotebookEdit,Bash(git *),Bash(sudo *)"
             --mcp-config '${{ env.DOCS_MCP_CONFIG }}'
+            --append-system-prompt "REPO: ${{ github.repository }} PR_NUMBER: ${{ github.event.pull_request.number }}"
             --allowed-tools "
               mcp__redpanda-docs__search_api_reference,
               mcp__redpanda-docs__ask_redpanda_question,
@@ -1345,10 +1346,13 @@ jobs:
               Bash(cat lint-findings.json),
               Bash(cat embedded-reference-strings.md),
               Bash(cat terminology.md)"
+          # No ${{ }} expression in this prompt. GitHub rejects the whole
+          # workflow file when a string that holds an expression is longer
+          # than 21,000 characters, and this prompt is longer than that. A
+          # string with no expression has no such limit. The repository and
+          # PR number, the only values it needs, go in through
+          # --append-system-prompt above.
           prompt: |
-            REPO: ${{ github.repository }}
-            PR_NUMBER: ${{ github.event.pull_request.number }}
-
             You are reviewing user-facing doc strings only: strings that doc
             generators publish verbatim (config property descriptions, metric
             help, rpk cobra help, Helm values comments, CRD field comments,

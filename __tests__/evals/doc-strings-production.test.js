@@ -21,10 +21,13 @@ describe('doc-strings evals: production review extraction', () => {
     expect(step.with.prompt.length).toBeGreaterThan(1000)
   })
 
-  test('every Actions expression in the prompt is filled', () => {
-    const rendered = production.renderPrompt(step.with.prompt, { repository: 'redpanda-data/redpanda', prNumber: 7 })
-    expect(rendered).not.toMatch(/\$\{\{/)
-    expect(rendered).toMatch(/PR_NUMBER: 7/)
+  test('every Actions expression the model sees is filled', () => {
+    const vars = { repository: 'redpanda-data/redpanda', prNumber: 7 }
+    expect(production.renderPrompt(step.with.prompt, vars)).not.toMatch(/\$\{\{/)
+    // The repository and PR number reach the model through the appended
+    // system prompt, not the prompt.
+    const appended = production.parseClaudeArgs(step.with.claude_args).appendSystemPrompt
+    expect(production.renderPrompt(appended, vars)).toBe('REPO: redpanda-data/redpanda PR_NUMBER: 7')
   })
 
   test('the committable-suggestions expression tolerates spacing and escaped apostrophes', () => {

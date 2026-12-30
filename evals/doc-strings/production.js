@@ -106,10 +106,14 @@ function parseClaudeArgs (claudeArgs) {
   }
   const turns = claudeArgs.match(/--max-turns\s+(\d+)/)
   const mcp = claudeArgs.match(/--mcp-config\s+'([^']+)'/)
+  const appended = claudeArgs.match(/--append-system-prompt\s+"([^"]*)"/)
   return {
     allowed: grab('--allowed-tools'),
     disallowed: grab('--disallowed-tools'),
     maxTurns: turns ? turns[1] : null,
+    // The repository and PR number, which the prompt itself cannot hold
+    // (see the comment on the step's prompt).
+    appendSystemPrompt: appended ? appended[1] : null,
     mcpServers: mcp ? resolveMcpConfig(mcp[1]).mcpServers : {}
   }
 }
@@ -589,6 +593,7 @@ function runReview ({ repoDir, lint, diff, base, closedKeys = null, model = PROD
     '--disallowed-tools', args.disallowed.join(',')
   ]
   if (args.maxTurns) cli.push('--max-turns', args.maxTurns)
+  if (args.appendSystemPrompt) cli.push('--append-system-prompt', renderPrompt(args.appendSystemPrompt, { repository: 'example-org/doc-strings-eval-fixture', prNumber: 1, committableSuggestions }))
 
   const started = Date.now()
   const r = spawnSync('claude', cli, { cwd: repoDir, input: prompt, encoding: 'utf8', timeout: timeoutMs, maxBuffer: 64 * 1024 * 1024 })
