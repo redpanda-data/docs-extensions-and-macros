@@ -437,7 +437,8 @@ function computeRelatedSolutions ({ docs, solutions, relationships, categoryMap,
 
       if (rel && rel.status === 'rejected') {
         edge.provenance = 'rejected'
-        edge.reason = rel.reason ? `rejected in relationships.yml: ${rel.reason}` : 'rejected in relationships.yml'
+        // The entry's own reason stays in relationships.yml: the graph is public.
+        edge.reason = 'rejected in relationships.yml'
         edges.push(edge)
         continue
       }
