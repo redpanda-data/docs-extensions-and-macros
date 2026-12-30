@@ -1287,7 +1287,8 @@ describe('solutions-catalog: recommendation ranking', () => {
     expect(attr(result.docs[0], 'page-related-solutions')).toBeUndefined()
     const [edge] = addedFile(result.siteCatalog, 'solutions-graph.json').edges
     expect(edge).toMatchObject({ provenance: 'rejected', shown: false, rank: null })
-    expect(edge.reason).toMatch(/not really related/)
+    // The entry's own reason is editorial and stays out of the public graph.
+    expect(edge.reason).toBe('rejected in relationships.yml')
   })
 
   test('rejected beats explicit in both directions and warns', async () => {

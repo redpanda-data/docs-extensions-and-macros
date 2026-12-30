@@ -15,7 +15,8 @@
  *              concepts or legacy category pseudo-concepts), its platform
  *              concept IDs, and the explicit related docs
  *   relationships  the approved and rejected relationships.yml entries of
- *              those solutions
+ *              those solutions; a rejected entry carries no confidence or
+ *              reason
  *   settings   max_related and min_score as the build applied them
  *   latestVersions  each component's latest version, the only one scored
  *
@@ -85,7 +86,12 @@ function buildDocConceptsIndex ({ docs, solutions, relationships, settings, late
       .sort((a, b) => a.id.localeCompare(b.id)),
     relationships: (relationships || [])
       .filter((r) => solutionIds.has(r.solutionId) && (r.status === 'approved' || r.status === 'rejected'))
-      .map((r) => ({ solutionId: r.solutionId, docKey: r.docKey, status: r.status, confidence: r.confidence === undefined ? null : r.confidence, reason: r.reason || '' }))
+      // A rejected entry is written as the pair and its status only: the
+      // scoring reads nothing else from it, and its confidence and reason are
+      // editorial notes that readers never see.
+      .map((r) => r.status === 'rejected'
+        ? { solutionId: r.solutionId, docKey: r.docKey, status: r.status, confidence: null, reason: '' }
+        : { solutionId: r.solutionId, docKey: r.docKey, status: r.status, confidence: r.confidence === undefined ? null : r.confidence, reason: r.reason || '' })
       .sort((a, b) => a.solutionId.localeCompare(b.solutionId) || a.docKey.localeCompare(b.docKey)),
   }
 }

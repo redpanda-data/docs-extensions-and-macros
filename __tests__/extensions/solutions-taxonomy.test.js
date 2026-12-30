@@ -394,6 +394,11 @@ describe('doc-concepts.json: the scoring inputs, published for recommendations-d
     const provenances = new Set(built.edges.map((e) => e.provenance))
     expect([...provenances].sort()).toEqual(['category', 'editor-approved', 'explicit', 'rejected'])
     expect(built.edges.some((e) => e.shared && e.shared.rarity)).toBe(true)
+    // A rejected entry's reason and confidence are editorial: neither public file carries them.
+    expect(json.relationships.find((r) => r.status === 'rejected')).toEqual({ solutionId: 'multiplayer-gaming', docKey: 'streaming:develop:gaming.adoc', status: 'rejected', confidence: null, reason: '' })
+    expect(JSON.stringify(json)).not.toMatch(/Not a gaming page/)
+    expect(JSON.stringify(built.edges)).not.toMatch(/Not a gaming page/)
+    expect(built.edges.find((e) => e.provenance === 'rejected').reason).toBe('rejected in relationships.yml')
     expect(built.edges.some((e) => /hidden: Kubernetes page/.test(e.reason) || /hidden: rank 3 exceeds max_related 2/.test(e.reason))).toBe(true)
   })
 
